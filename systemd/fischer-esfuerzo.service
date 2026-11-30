@@ -1,0 +1,8 @@
+[Unit]
+Description=Fischer: ordenar la cola por facilidad (estimación de esfuerzo)
+[Service]
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/python3 %h/pipeline/esfuerzo.py
+TimeoutStartSec=1800

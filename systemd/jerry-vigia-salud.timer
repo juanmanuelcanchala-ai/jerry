@@ -1,0 +1,10 @@
+[Unit]
+Description=Jerry 2.0: vigía de la salud cada 5 min (interruptor: state/vigia-salud-off)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Jerry 2.0: backlog, issues abiertas que nadie trabaja -> encargos solo en los talleres (backlog.py)
+[Service]
+Type=oneshot
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/backlog.py
+StandardOutput=append:/home/hermes/pipeline/logs/backlog.log
+StandardError=append:/home/hermes/pipeline/logs/backlog.log
+TimeoutStartSec=600

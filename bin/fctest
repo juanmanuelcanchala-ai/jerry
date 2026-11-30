@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Corre la suite Laravel de un dominio fcdev aplicando las <env force="true"> de phpunit.xml.
+# Necesario porque el env_file del contenedor (APP_ENV=local, DB_* de dev) le gana a phpunit.xml.
+# Uso: fctest <dominio> [args de artisan test, p. ej. tests/Feature/X.php --filter=y]
+# FCTEST_SHARD=k (lo usa fctest-par): bases <db>_p<k> y Redis propio, para correr grupos en paralelo.
+set -euo pipefail
+dom="$1"; shift
+# Slot del directorio actual (FCTEST_DIR lo fija quien llama desde otro lado); si es de otro dominio, el slot 0 del pedido
+# 23-nov: desde el monorepo sin un slot de ese dominio, slot.py sale 3 con el aviso (antes caía al slot 0, el clon viejo
+# ~/Funnelchat/<dom>, y la suite corría sobre código congelado sin avisar: pasaba con encargos y agentes). Dentro de un encargo
+# (JERRY_ENCARGO) también sale 3 si el directorio no es un slot de <dom> ni el clon viejo (p. ej. ~/encargos/<id>, sin cd)
+SLOT_ENV=$(python3 "$HOME/pipeline/slot.py" env "${FCTEST_DIR:-$PWD}" "$dom") || exit 3
+eval "$SLOT_ENV"
+[ "$FC_DOM" = "$dom" ] || eval "$(python3 "$HOME/pipeline/slot.py" env / "$dom")"
+root="$FC_ROOT"; cont="$FC_CONTAINER"
+shard="${FCTEST_SHARD:-}"
+# 22-oct: el vendor del contenedor es un volumen propio y no sigue al composer.lock del checkout. main subió platform-gate a 0.8 y
+# los contenedores siguieron en 0.7.1: todo test HTTP daba 500 (Class RequestId not found), las líneas base del día salieron con
+# 6-8 mil rojos y dos PRs pasaron con verde falso. Antes de correr: si el lock cambió desde el último install, composer install.
+LOCKF=""; for c in "$root/composer.lock" "$root/back/composer.lock"; do [ -f "$c" ] && { LOCKF="$c"; break; }; done
+if [ -n "$LOCKF" ]; then
+  STAMP="$HOME/pipeline/state/vendor-$cont.sha"
+  exec {VF}>"$HOME/pipeline/state/vendor-$cont.lock"; flock -w 1800 "$VF"
+  HUELLA=$(sha1sum < "$LOCKF" | cut -c1-40)
+  if [ "$HUELLA" != "$(cat "$STAMP" 2>/dev/null)" ]; then
+    echo "[fctest] composer.lock distinto del vendor de $cont: composer install" >&2
+    docker exec "$cont" composer install -q --no-interaction >&2 || { echo "[fctest] composer install FALLÓ en $cont (entorno)" >&2; exit 3; }
+    echo "$HUELLA" > "$STAMP"
+  fi
+  docker exec -i -u 0 "$cont" php < "$HOME/pipeline/pest-junit-fix.php" >&2 || true   # 31-oct (B77): logger JUnit de Pest
+  exec {VF}>&-
+fi
+args=()
+while IFS= read -r line; do
+  if [ -n "$shard" ] && [[ "$line" == DB_DATABASE*=* ]] && [[ "$line" != *=:memory: ]]; then line="${line}_p$shard"; fi
+  args+=(-e "$line")
+done < <(
+  grep -oE "<env name=\"[A-Z0-9_]+\" value=\"[^\"]*\" force=\"true\"" "$root/phpunit.xml" | sed -E "s/<env name=\"([^\"]+)\" value=\"([^\"]*)\".*/\1=\2/")
+if [ -n "$shard" ]; then
+  args+=(-e "REDIS_DB=$((shard + 2))" -e "REDIS_CACHE_DB=$((shard + 8))" -e "CACHE_PREFIX=p${shard}_")
+fi
+# Hooks por dominio: <dom>.fctest-pre (prepara algo, p. ej. un MySQL aislado) y <dom>.fctest-env (KEY=VAL extra)
+HOOKS="$HOME/pipeline/repo-tests"
+[ -x "$HOOKS/$dom.fctest-pre" ] && [ "$FC_SLOT" = 0 ] && "$HOOKS/$dom.fctest-pre" >&2   # los slots se siembran en slot.py init
+if [ -f "$HOOKS/$dom.fctest-env" ]; then while IFS= read -r l; do [ -n "$l" ] && [[ "$l" != \#* ]] && args+=(-e "${l//fc-mysql-acctest/$FC_TESTMYSQL}"); done < "$HOOKS/$dom.fctest-env"; fi
+# Slot > 0: MySQL y Redis de test propios (todas las conexiones DB_HOST* del contenedor apuntan al MySQL del slot)
+if [ "$FC_SLOT" != 0 ]; then
+  if [ "$dom" != accounts ]; then
+    for v in $(docker exec "$cont" printenv | grep -oE "^DB_HOST[A-Z_]*"); do args+=(-e "$v=$FC_MYSQL"); done
+  fi
+  args+=(-e "REDIS_HOST=$FC_REDIS")
+fi
+# Pest corre en un proceso PHP aparte: el límite de memoria va en un .ini del contenedor (128M no alcanza)
+# 21-oct: la suite completa de accounts (~20 mil tests en un solo proceso) pasaba los 2G y la línea base salía vacía
+MEM="${FCTEST_MEMORY:-$([ "$dom" = accounts ] && echo 4G || echo 2G)}"
+docker exec -u 0 "$cont" sh -c "grep -qx memory_limit=$MEM /usr/local/etc/php/conf.d/zz-fctest.ini 2>/dev/null || echo memory_limit=$MEM > /usr/local/etc/php/conf.d/zz-fctest.ini"
+# --artisan <cmd...>: corre otro comando artisan con el mismo entorno de test (p. ej. migrate --force)
+if [ "${1:-}" = "--artisan" ]; then shift; exec docker exec -i "${args[@]}" -w /var/www "$cont" php artisan "$@"; fi
+# Si a fctest lo cortan (timeout, kill), docker exec muere pero PHP sigue dentro del contenedor
+# y deja tablas bloqueadas. Marcamos el proceso y lo matamos al salir.
+TAG="fctest-$$-$RANDOM"
+cleanup() {
+  docker exec -u 0 "$cont" sh -c "for d in /proc/[0-9]*; do grep -qa 'FCTEST_TAG=$TAG' \$d/environ 2>/dev/null && kill -9 \${d#/proc/}; done" >/dev/null 2>&1
+}
+trap 'cleanup; exit 143' TERM INT HUP
+docker exec -i -e "FCTEST_TAG=$TAG" "${args[@]}" -w /var/www "$cont" php artisan test "$@" < /dev/null &
+wait $!

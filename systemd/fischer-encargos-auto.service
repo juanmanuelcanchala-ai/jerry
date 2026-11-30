@@ -1,0 +1,11 @@
+[Unit]
+Description=Jerry 2.0: reportes del equipo sin pipeline -> encargos con prioridad en hermes
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/encargos-auto.py
+StandardOutput=append:/home/hermes/pipeline/logs/encargos-auto.log
+StandardError=append:/home/hermes/pipeline/logs/encargos-auto.log
+TimeoutStartSec=600

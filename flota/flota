@@ -1,0 +1,826 @@
+#!/usr/bin/env bash
+# flota — muchos agentes de Claude Code en Instabox: una máquina por tarea, desde el snapshot de la app,
+# con cupo reservado en claude-reservas (claude-tarea) y verificación adversarial en la misma máquina.
+# Guía: LEEME.md (al lado de este archivo).
+#
+#   flota lanzar <lote.json> [--solo id,id] [--seco] [--rehacer] [--sin-fetch] [--sin-bundle]
+#   flota estado <lote> [--json]           cómo va cada tarea (y las reservas abiertas del lote)
+#   flota recoger <lote> [--solo id,id] [--apagar]   baja entrega/, salida/ y estado a lotes/<lote>/<id>/recogido/
+#   flota informe <lote>                   lotes/<lote>/INFORME.md con resultados, veredictos, chequeos y costo
+#   flota entregar <lote> [--todas]        lo confirmado a hermes:~/entrada/instabox/<lote>-<id>/ para que Jerry abra los PRs
+#   flota reintentar <lote> <id> [--forzar] vuelve a correr flota-tarea en su máquina (retoma lo que faltaba)
+#   flota entrar <lote> <id>               ssh a la máquina de esa tarea
+#   flota parar <lote> | flota borrar <lote> --si
+#   flota contexto <issue> [--repo R] <carpeta> [términos]   issue + comentarios + PRs que lo citan (solo lectura)
+#   flota reservas                         estado de las cuentas de claude-reservas
+#   flota snapshot <app> [--nombre N]      snapshot <app>-agentes-<fecha> = snapshot base + capa de agentes
+#   flota apps                             apps configuradas (apps.json)
+set -euo pipefail
+
+AQUI=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# Ajustes de esta máquina (FLOTA_MONOREPO, FLOTA_RESERVAS_ENV, INSTABOX_ENV…), si hay: flota.conf al lado.
+# shellcheck disable=SC1091
+[ -f "$AQUI/flota.conf" ] && . "$AQUI/flota.conf"
+APPS=$AQUI/apps.json
+LOTES=${FLOTA_LOTES:-$AQUI/lotes}
+MONOREPO=${FLOTA_MONOREPO:-$HOME/Programacion/FunnelChat/monorepo}
+REPO_GH=${FLOTA_REPO_GH:-Funnelchat20/Funnelchat}
+PARALELO=${FLOTA_PARALELO:-8}
+BORRAR_TRAS=${FLOTA_BORRAR_TRAS:-24h} # cada máquina se borra sola este tiempo después de creada (Instabox: máximo 24h)
+# FLOTA_MAX_RUN_MIN: tope de minutos corriendo por máquina (por defecto, lo que puede durar la tarea, hasta 23 h)
+if [ -z "${FLOTA_RESERVAS_ENV:-}" ]; then
+	FLOTA_RESERVAS_ENV=$HOME/.config/claude-reservas/env
+	[ -f "$HOME/.config/claude-reservas-instabox/env" ] && FLOTA_RESERVAS_ENV=$HOME/.config/claude-reservas-instabox/env
+fi
+INSTABOX_ENV=${INSTABOX_ENV:-$HOME/.config/instabox/env}
+# shellcheck disable=SC1090
+[ -f "$INSTABOX_ENV" ] && . "$INSTABOX_ENV"
+export INSTABOX_NO_TELEMETRY=1
+
+die() {
+	echo "flota: $*" >&2
+	exit 1
+}
+log() { echo "flota: $*" >&2; }
+# instabox sin el aviso de versión nueva en stderr.
+ib() { instabox "$@" 2> >(grep -v 'is outdated' >&2); }
+command -v instabox >/dev/null || die "falta la CLI de instabox (npm i -g instabox; ver ~/.config/instabox/env)"
+command -v jq >/dev/null || die "falta jq"
+
+app_cfg() { jq -r --arg a "$1" --arg k "$2" '.[$a][$k] // "" | tostring' "$APPS"; }
+lote_dir() {
+	[[ ${1:-} =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || die "nombre de lote inválido: '${1:-}'"
+	echo "$LOTES/$1"
+}
+# Nombre de máquina: <lote>-<id>, en minúsculas, solo [a-z0-9-], hasta 60 caracteres.
+maquina_de() { printf '%s-%s' "$1" "$2" | tr 'A-Z_.' 'a-z--' | tr -cd 'a-z0-9-' | cut -c1-60 | sed 's/-*$//'; }
+# Minutos que le quedan a una máquina antes de su borrado automático (99999 si no tiene).
+quedan_min() { jq -r 'if .deleteAt then ((.deleteAt | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdate) - now) / 60 | floor else 99999 end' <<<"$1" 2>/dev/null || echo 99999; }
+maquinas_del_lote() { ib ls --meta "lote=$1" --json | jq -c '.[] | select((.metadata.tarea // "") != "") | {nombre:.name, estado:.state, id:.metadata.tarea}'; }
+
+# ---------------------------------------------------------------------------------------------- contexto
+contexto_issue() { # contexto_issue <n> <repo> <carpeta> [más términos para buscar PRs, p. ej. accounts#1917]
+	local n=$1 r=$2 c=$3
+	shift 3
+	local terminos=("$n" "$@")
+	mkdir -p "$c"
+	command -v gh >/dev/null || {
+		log "sin gh: no puedo leer el issue #$n"
+		return 1
+	}
+	if ! gh issue view "$n" -R "$r" --json number,title,state,labels,body,comments,author,createdAt,url >"$c/issue.json" 2>"$c/.gh.err"; then
+		log "no pude leer el issue #$n de $r: $(head -c 200 "$c/.gh.err")"
+		rm -f "$c/issue.json" "$c/.gh.err"
+		return 1
+	fi
+	rm -f "$c/.gh.err"
+	jq -r '"# #\(.number) \(.title)\n\n- Estado: \(.state)\n- Etiquetas: \([.labels[].name] | join(", "))\n- Autor: \(.author.login) · \(.createdAt)\n- \(.url)\n\n## Cuerpo\n\n\(.body)\n\n## Comentarios (\(.comments | length))\n" + ([.comments[] | "### \(.author.login) · \(.createdAt)\n\n\(.body)\n"] | join("\n"))' \
+		"$c/issue.json" >"$c/issue.md"
+	# PRs que lo citan como referencia: «#n» suelto o «<repo>#n», «<repo>/issues/n», «<repo>/pull/n».
+	# Así no cuenta «accounts#n» (otro repo, el número viejo) ni un número que aparece por casualidad.
+	local term incompleto=0 tmp
+	tmp=$(mktemp -d)
+	for term in "${terminos[@]}"; do
+		if ! gh pr list -R "$r" --state all --search "$term in:title,body" --limit 30 \
+			--json number,title,state,isDraft,headRefName,url,author,updatedAt,body >"$tmp/pl.json" 2>/dev/null; then
+			touch "$tmp/incompleto"
+			log "no pude buscar PRs de '$term' para el issue #$n"
+			continue
+		fi
+		jq --arg t "$term" --arg repo "$r" '
+			def esc: gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)");
+			($t | esc) as $e | ($repo | esc) as $re_repo
+			| (if ($t | test("^[0-9]+$"))
+			   then "(^|[^A-Za-z0-9_./-])#" + $e + "([^0-9]|$)|" + $re_repo + "(#|/issues/|/pull/)" + $e + "([^0-9]|$)"
+			   else $e + "([^0-9]|$)" end) as $re
+			| [.[] | select((.title + " " + (.body // "")) | test($re; "i"))]' "$tmp/pl.json"
+	done | jq -s 'add // [] | unique_by(.number) | sort_by(.number) | reverse' >"$c/prs.json"
+	[ -e "$tmp/incompleto" ] && incompleto=1
+	rm -rf "$tmp"
+	jq -e 'type == "array"' "$c/prs.json" >/dev/null 2>&1 || echo '[]' >"$c/prs.json"
+	{
+		echo "# PRs que citan ${terminos[*]}"
+		echo
+		[ "$incompleto" = 1 ] && echo "AVISO: no se pudo consultar GitHub para todos los términos; puede haber un PR que no aparece aquí." && echo
+		if [ "$(jq length "$c/prs.json")" = 0 ]; then
+			echo "Ninguno."
+		else
+			jq -r '.[] | "## #\(.number) [\(.state)\(if .isDraft then ", borrador" else "" end)] \(.title)\n\n- Rama: `\(.headRefName)` · \(.author.login) · actualizado \(.updatedAt)\n- \(.url)\(if .state == "OPEN" then "\n- Diff: `contexto/pr-\(.number).diff`" else "" end)\n\n\(.body // "" | .[0:3000])\n"' "$c/prs.json"
+		fi
+	} >"$c/prs.md"
+	local p
+	for p in $(jq -r '.[] | select(.state == "OPEN") | .number' "$c/prs.json"); do
+		gh pr diff "$p" -R "$r" 2>/dev/null | head -c 600000 >"$c/pr-$p.diff" || true
+		if [ ! -s "$c/pr-$p.diff" ]; then
+			rm -f "$c/pr-$p.diff"
+		elif [ "$(stat -c%s "$c/pr-$p.diff")" -ge 600000 ]; then
+			echo "- AVISO: \`contexto/pr-$p.diff\` está cortado a 600 KB: puede no aplicar entero." >>"$c/prs.md"
+		fi
+	done
+}
+
+contexto_pr() { # contexto_pr <n> <repo> <carpeta>: el PR, sus revisiones y checks, su diff y, si el CI falla, el log
+	local n=$1 r=$2 c=$3
+	mkdir -p "$c"
+	gh pr view "$n" -R "$r" --json number,title,state,isDraft,headRefName,baseRefName,author,body,comments,reviews,statusCheckRollup,files,url \
+		>"$c/pr-$n.json" 2>/dev/null || {
+		log "no pude leer el PR #$n de $r"
+		return 1
+	}
+	jq -r '"# PR #\(.number) \(.title)\n\n- Rama: `\(.headRefName)` → `\(.baseRefName)` · \(.state)\(if .isDraft then " (borrador)" else "" end) · \(.author.login)\n- \(.url)\n- Archivos: \(.files | length)\n\n## Descripción\n\n\(.body // "")\n\n## Checks\n\n" + ([.statusCheckRollup[]? | "- \(.name // .context): \(.conclusion // .state // .status)"] | join("\n")) + "\n\n## Revisiones\n\n" + ([.reviews[]? | "### \(.author.login) · \(.state)\n\n\(.body)\n"] | join("\n")) + "\n## Comentarios\n\n" + ([.comments[]? | "### \(.author.login) · \(.createdAt)\n\n\(.body)\n"] | join("\n"))' \
+		"$c/pr-$n.json" >"$c/pr-$n.md"
+	gh pr diff "$n" -R "$r" 2>/dev/null | head -c 600000 >"$c/pr-$n.diff" || true
+	[ -s "$c/pr-$n.diff" ] || rm -f "$c/pr-$n.diff"
+	# Log de los jobs que fallaron (lo último de cada uno), para arreglar el CI sin GitHub en la máquina.
+	local run
+	for run in $(jq -r '[.statusCheckRollup[]? | select((.conclusion // "") | test("FAILURE|failure")) | .detailsUrl // "" | capture("runs/(?<r>[0-9]+)").r] | unique | .[]' "$c/pr-$n.json" 2>/dev/null); do
+		gh run view "$run" -R "$r" --log-failed 2>/dev/null | tail -n 400 >>"$c/ci-fallas.txt" || true
+	done
+	[ -s "$c/ci-fallas.txt" ] || rm -f "$c/ci-fallas.txt"
+	return 0
+}
+
+cmd_contexto() {
+	local n="" r=$REPO_GH c="" mas=()
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--repo) r=$2 && shift 2 ;;
+		*)
+			if [ -z "$n" ]; then n=$1; elif [ -z "$c" ]; then c=$1; else mas+=("$1"); fi
+			shift
+			;;
+		esac
+	done
+	[[ $n =~ ^[0-9]+$ ]] && [ -n "$c" ] || die "uso: flota contexto <issue> [--repo R] <carpeta> [términos para buscar PRs, p. ej. accounts#1917]"
+	contexto_issue "$n" "$r" "$c" "${mas[@]}" && ls -la "$c"
+}
+
+# ---------------------------------------------------------------------------------------------- lanzar
+# main.bundle: los commits de origin/main posteriores a la base del snapshot, con la rama como refs/heads/main.
+hacer_bundle() { # hacer_bundle <carpeta del lote> <base> <sin_fetch>
+	local d=$1 base=$2 sin_fetch=$3 head full tmp
+	rm -f "$d/main.bundle"
+	[ -d "$MONOREPO" ] && git -C "$MONOREPO" rev-parse --git-dir >/dev/null 2>&1 || {
+		log "sin monorepo local en $MONOREPO (FLOTA_MONOREPO): las máquinas usan el main del snapshot"
+		return 0
+	}
+	[ "$sin_fetch" = 1 ] || git -C "$MONOREPO" fetch -q origin main || log "no pude hacer fetch del monorepo; uso el origin/main local"
+	head=$(git -C "$MONOREPO" rev-parse origin/main)
+	full=$(git -C "$MONOREPO" rev-parse -q --verify "$base^{commit}") || {
+		log "la base $base del snapshot no está en $MONOREPO (¿desactualizado?): las máquinas usan el main del snapshot"
+		return 0
+	}
+	echo "$head" >"$d/main.sha"
+	# Ramas de PR que piden las tareas del lote (lotes/<lote>/prs-del-lote.tsv: número<TAB>rama): van como refs/heads/pr/<n>.
+	local prs=()
+	if [ -s "$d/prs-del-lote.tsv" ]; then
+		[ "$sin_fetch" = 1 ] || git -C "$MONOREPO" fetch -q origin || log "no pude traer las ramas de los PRs; uso las locales"
+		local num rama_pr
+		while IFS=$'\t' read -r num rama_pr; do
+			if git -C "$MONOREPO" rev-parse -q --verify "refs/remotes/origin/$rama_pr" >/dev/null; then
+				prs+=("$num:$(git -C "$MONOREPO" rev-parse "refs/remotes/origin/$rama_pr")")
+			else
+				log "AVISO: no está la rama $rama_pr del PR #$num en $MONOREPO"
+			fi
+		done <"$d/prs-del-lote.tsv"
+	fi
+	# Ramas extra que piden las tareas (traer_ramas; lotes/<lote>/ramas-del-lote.txt, 20-nov): van como refs/heads/extra/<rama>
+	# y en la máquina quedan como origin/<rama>, para portar trabajo de ramas viejas (rescate/*) sin GitHub.
+	local extras=() rama_x
+	if [ -s "$d/ramas-del-lote.txt" ]; then
+		[ "$sin_fetch" = 1 ] || git -C "$MONOREPO" fetch -q origin || log "no pude traer las ramas extra; uso las locales"
+		while read -r rama_x; do
+			[ -n "$rama_x" ] || continue
+			if git -C "$MONOREPO" rev-parse -q --verify "refs/remotes/origin/$rama_x" >/dev/null; then
+				extras+=("$rama_x:$(git -C "$MONOREPO" rev-parse "refs/remotes/origin/$rama_x")")
+			else
+				log "AVISO: no está la rama origin/$rama_x en $MONOREPO"
+			fi
+		done <"$d/ramas-del-lote.txt"
+	fi
+	[ "$head" = "$full" ] && [ ${#prs[@]} = 0 ] && [ ${#extras[@]} = 0 ] && return 0
+	git -C "$MONOREPO" merge-base --is-ancestor "$full" "$head" || {
+		log "origin/main de $MONOREPO no contiene la base $base del snapshot: las máquinas usan el main del snapshot"
+		return 0
+	}
+	tmp=$(mktemp -d)
+	git init -q --bare "$tmp/r.git"
+	echo "$(git -C "$MONOREPO" rev-parse --path-format=absolute --git-common-dir)/objects" >"$tmp/r.git/objects/info/alternates"
+	git -C "$tmp/r.git" update-ref refs/heads/main "$head"
+	local refs=(main) x
+	for x in "${prs[@]}"; do
+		git -C "$tmp/r.git" update-ref "refs/heads/pr/${x%%:*}" "${x#*:}"
+		refs+=("pr/${x%%:*}")
+	done
+	for x in "${extras[@]}"; do
+		git -C "$tmp/r.git" update-ref "refs/heads/extra/${x%%:*}" "${x#*:}"
+		refs+=("extra/${x%%:*}")
+	done
+	git -C "$tmp/r.git" bundle create -q "$d/main.bundle" "${refs[@]}" "^$full"
+	rm -rf "$tmp"
+	log "main.bundle: $(git -C "$MONOREPO" rev-list --count "$full..$head") commits nuevos, ${#prs[@]} rama(s) de PR y ${#extras[@]} extra ($(du -h "$d/main.bundle" | cut -f1)), hasta ${head:0:10}"
+}
+
+armar_tarea() { # armar_tarea <lote.json> <carpeta de origen> <id> [carpeta destino]
+	local f=$1 orig=$2 id=$3 d t e app n repo_gh rama tipo m
+	d=$(dirname "$f")
+	t=${4:-$d/$id/tarea}
+	rm -rf "$t"
+	mkdir -p "$t/contexto"
+	e=$(jq -c --arg id "$id" '. as $l | (.tareas[] | select((.id | tostring) == $id)) as $t | ($l | del(.tareas)) + $t' "$f")
+	app=$(jq -r '.app // "general"' <<<"$e")
+	tipo=$(jq -r '.tipo // "bug"' <<<"$e")
+	n=$(jq -r '.issue // empty' <<<"$e")
+	repo_gh=$(jq -r --arg r "$REPO_GH" '.repo_github // $r' <<<"$e")
+	m=$(maquina_de "$(jq -r .lote "$f")" "$id")
+	local pr desde=""
+	pr=$(jq -r '.pr // empty' <<<"$e")
+	if [ -n "$pr" ]; then
+		contexto_pr "$pr" "$repo_gh" "$t/contexto" || die "tarea $id: no pude leer el PR #$pr"
+		desde="pr/$pr"
+	fi
+	if [ -n "$n" ] && [ "$(jq -r '.sin_github // false' <<<"$e")" != true ]; then
+		local extra_prs=()
+		mapfile -t extra_prs < <(jq -r '(.buscar_prs // [])[] | tostring' <<<"$e")
+		if ! contexto_issue "$n" "$repo_gh" "$t/contexto" "${extra_prs[@]}" && [ -z "$(jq -r '(.tarea // .texto) // empty' <<<"$e")" ]; then
+			die "tarea $id: no pude leer el issue #$n de GitHub y la tarea no trae otro texto (revisa gh o usa \"texto\" con \"sin_github\": true)"
+		fi
+	fi
+	local archivo texto
+	archivo=$(jq -r '.tarea // empty' <<<"$e")
+	texto=$(jq -r '.texto // empty' <<<"$e")
+	if [ -n "$archivo" ]; then
+		[[ $archivo = /* ]] || archivo=$orig/$archivo
+		[ -f "$archivo" ] || die "tarea $id: no existe $archivo"
+		cp "$archivo" "$t/TAREA.md"
+	elif [ -n "$texto" ]; then
+		printf '%s\n' "$texto" >"$t/TAREA.md"
+	elif [ -n "$pr" ]; then
+		{
+			echo "# PR #$pr — \`$(jq -r .title "$t/contexto/pr-$pr.json")\`"
+			echo
+			echo "Termina el PR #$pr: tu rama ya arranca en su punta. Detalle en \`contexto/pr-$pr.md\` y \`pr-$pr.diff\`."
+		} >"$t/TAREA.md"
+	elif [ -n "$n" ]; then
+		local titulo
+		titulo=$(jq -r '.title // ""' "$t/contexto/issue.json" 2>/dev/null || true)
+		{
+			echo "# Issue #$n${titulo:+ — \`$titulo\`}"
+			echo
+			echo "Trabaja el issue #$n de \`$repo_gh\` en la app \`$app\`. Todo lo de GitHub está en \`~/tarea/contexto/\`:"
+			echo "\`issue.md\` (título, etiquetas, cuerpo y comentarios), \`prs.md\` (PRs que lo mencionan) y \`pr-<n>.diff\`"
+			echo "(el diff de los PRs abiertos). Si es un bug, resuélvelo; si no se puede sin una decisión humana, deja el diagnóstico."
+		} >"$t/TAREA.md"
+	else
+		die "tarea $id: falta \"tarea\" (archivo), \"texto\" o \"issue\""
+	fi
+	local ind
+	for ind in "$(jq -r '.indicaciones_lote // empty' <<<"$e")" "$(jq -r '.indicaciones // empty' <<<"$e")"; do
+		[ -n "$ind" ] && printf '\n## Indicaciones\n\n%s\n' "$ind" >>"$t/TAREA.md"
+	done
+	local a
+	while IFS= read -r a; do
+		[ -n "$a" ] || continue
+		[[ $a = /* ]] || a=$orig/$a
+		[ -e "$a" ] || die "tarea $id: no existe el archivo de contexto $a"
+		cp -r "$a" "$t/contexto/"
+	done < <(jq -r '(.archivos // [])[]' <<<"$e")
+	if [ -n "$(jq -r '.rama // empty' <<<"$e")" ]; then
+		rama=$(jq -r .rama <<<"$e")
+	elif [ -n "$pr" ]; then
+		rama=$(jq -r .headRefName "$t/contexto/pr-$pr.json")
+	elif [ -n "$n" ] && [ "$tipo" = bug ]; then
+		rama=fix-$n
+	else
+		rama=flota-$id
+	fi
+	jq -n --argjson e "$e" --argjson a "$(jq --arg a "$app" '.[$a]' "$APPS")" \
+		--arg id "$id" --arg rama "$rama" --arg m "$m" --arg tipo "$tipo" --arg desde "$desde" '
+		{
+		  lote: $e.lote, id: $id, app: ($e.app // "general"), tipo: $tipo, maquina: $m, agente: ("ibx-" + $m),
+		  repo: $a.repo, app_dir: $a.app_dir, prefijo: $a.prefijo, actualizar: $a.actualizar, rama: $rama,
+		  issue: ($e.issue // null), pr: ($e.pr // null), desde: (if $desde == "" then null else $desde end),
+		  modelo: ($e.modelo // "opus"), modelo_verificador: ($e.modelo_verificador // $e.modelo // "opus"),
+		  verificar: (if $e.verificar == null then true else $e.verificar end), rondas: ($e.rondas // 2),
+		  estimado_hacer: ($e.estimado_hacer // 4), estimado_hacer_semanal: ($e.estimado_hacer_semanal // 0.6),
+		  estimado_verificar: ($e.estimado_verificar // 2), estimado_verificar_semanal: ($e.estimado_verificar_semanal // 0.3),
+		  max_min_turno: ($e.max_min_turno // 150), espera_max_min: ($e.espera_max_min // 120),
+		  gracia_min: ($e.gracia_min // 20), apagar: (if $e.apagar == null then true else $e.apagar end),
+		  cuentas: ($cuentas | split(",") | map(select(length > 0)))
+		}' --arg cuentas "${CUENTAS_PERMITIDAS:-}" >"$t/tarea.json"
+}
+
+cmd_lanzar() {
+	local f="" solo="" seco=0 sin_fetch=${FLOTA_SIN_FETCH:-0} sin_bundle=0
+	FLOTA_REHACER=0
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--solo) solo=$2 && shift 2 ;;
+		--seco) seco=1 && shift ;;
+		--rehacer) FLOTA_REHACER=1 && shift ;;
+		--sin-fetch) sin_fetch=1 && shift ;;
+		--sin-bundle) sin_bundle=1 && shift ;;
+		-*) die "opción desconocida: $1" ;;
+		*) f=$1 && shift ;;
+		esac
+	done
+	[ -f "$f" ] || die "uso: flota lanzar <lote.json> [--solo id,id] [--seco] [--rehacer] [--sin-fetch] [--sin-bundle]"
+	export FLOTA_REHACER
+	jq -e '.tareas | type == "array" and length > 0' "$f" >/dev/null 2>&1 || die "$f: falta la lista \"tareas\""
+	local L d app orig ids=() id
+	L=$(jq -r '.lote // empty' "$f")
+	d=$(lote_dir "$L")
+	app=$(jq -r '.app // "general"' "$f")
+	jq -e --arg a "$app" 'has($a)' "$APPS" >/dev/null || die "app desconocida: $app (ver flota apps)"
+	jq -e '[.tareas[] | select(.app != null or .lote != null)] | length == 0' "$f" >/dev/null || die "app y lote van en el lote, no en cada tarea"
+	jq -e 'all(.tareas[]; has("id"))' "$f" >/dev/null || die "hay tareas sin \"id\""
+	jq -e '[.tareas[].id | tostring] | (length == (unique | length))' "$f" >/dev/null || die "hay ids de tarea repetidos"
+	jq -e '[.tareas[] | select(has("vcpus") or has("mem") or has("secretos") or has("cuentas") or has("excluir_cuentas"))] | length == 0' "$f" >/dev/null ||
+		die "vcpus, mem, secretos, cuentas y excluir_cuentas van en el lote, no en cada tarea"
+	# Secretos extra: solo los de esta lista (nada de all ni de GitHub: las máquinas no escriben en GitHub).
+	jq -e '[(.secretos // [])[] | select(IN("NPM_TOKEN", "FIREWORKS_API_KEY") | not)] | length == 0' "$f" >/dev/null ||
+		die "secretos: solo se permiten NPM_TOKEN y FIREWORKS_API_KEY (nada de all, GH_* ni GITHUB_*)"
+	orig=$(cd "$(dirname "$f")" && pwd)
+	while IFS= read -r id; do
+		[[ $id =~ ^[a-z0-9][a-z0-9-]{0,24}$ ]] || die "id de tarea inválido: '$id' (minúsculas, números y guiones, hasta 25)"
+		if [ -z "$solo" ] || [[ ",$solo," == *",$id,"* ]]; then ids+=("$id"); fi
+	done < <(jq -r '.tareas[].id | tostring' "$f")
+	[ ${#ids[@]} -gt 0 ] || die "ninguna tarea para lanzar"
+	# --seco arma aparte (lotes/<lote>/_seco/) para no pisar lo que ya se lanzó.
+	[ "$seco" = 1 ] && d=$d/_seco
+	mkdir -p "$d"
+	[ "$(readlink -f "$f")" = "$(readlink -f "$d/lote.json")" ] || cp "$f" "$d/lote.json"
+	# Cuentas: "cuentas" (lista permitida) o "excluir_cuentas" en el lote, o FLOTA_EXCLUIR_CUENTAS=correo,correo.
+	CUENTAS_PERMITIDAS=$(jq -r '(.cuentas // []) | join(",")' "$f")
+	local excluir
+	excluir=$(jq -r --arg x "${FLOTA_EXCLUIR_CUENTAS:-}" '((.excluir_cuentas // []) + ($x | split(",")) | map(select(length > 0)) | join(","))' "$f")
+	if [ -z "$CUENTAS_PERMITIDAS" ] && [ -n "$excluir" ]; then
+		CUENTAS_PERMITIDAS=$(reservas_json | jq -r --arg x "$excluir" '($x | ascii_downcase | split(",")) as $no
+			| [.cuentas[].email | ascii_downcase | select(. as $c | ($no | index($c)) | not)] | join(",")') ||
+			die "no pude leer las cuentas de claude-reservas para excluir $excluir"
+		log "cuentas permitidas (sin $excluir): ${CUENTAS_PERMITIDAS//@funnelchat.com/}"
+	fi
+	export CUENTAS_PERMITIDAS
+	# Ramas de los PRs de las tareas (para el bundle): número y rama.
+	: >"$d/prs-del-lote.tsv"
+	local prn
+	for prn in $(jq -r --arg solo "$solo" '.tareas[] | (.id | tostring) as $i | select(($solo == "") or (("," + $solo + ",") | contains("," + $i + ","))) | .pr // empty' "$f"); do
+		printf '%s\t%s\n' "$prn" "$(gh pr view "$prn" -R "$REPO_GH" --json headRefName -q .headRefName 2>/dev/null)" >>"$d/prs-del-lote.tsv"
+	done
+	# Ramas extra (traer_ramas, en el lote o en la tarea): string o lista.
+	jq -r --arg solo "$solo" '. as $l | .tareas[] | (.id | tostring) as $i | select(($solo == "") or (("," + $solo + ",") | contains("," + $i + ","))) | (.traer_ramas // $l.traer_ramas // empty) | if type == "array" then .[] else . end' "$f" | sort -u >"$d/ramas-del-lote.txt"
+	local base
+	base=$(app_cfg "$app" base)
+	if [ -n "$base" ] && [ "$sin_bundle" = 0 ]; then hacer_bundle "$d" "$base" "$sin_fetch"; else rm -f "$d/main.bundle"; fi
+	for id in "${ids[@]}"; do
+		# Lo que ya se subió a una máquina queda guardado al lado antes de volver a armar.
+		[ "$seco" = 0 ] && [ -f "$d/$id/job.json" ] && [ -d "$d/$id/tarea" ] && mv "$d/$id/tarea" "$d/$id/tarea.anterior-$(date +%Y%m%d-%H%M%S)"
+		armar_tarea "$d/lote.json" "$orig" "$id"
+	done
+	log "lote $L: ${#ids[@]} tarea(s) armadas en $d"
+	if [ "$seco" = 1 ]; then
+		log "--seco: no creo máquinas. Revisa $d/<id>/tarea/ (TAREA.md, tarea.json, contexto/)"
+		return 0
+	fi
+	printf '%s\n' "${ids[@]}" | xargs -r -P "$PARALELO" -I{} "$0" _una "$L" {} ||
+		log "algunas tareas no arrancaron: mira lotes/$L/<id>/lanzar.log y relanza con --solo"
+	log "lanzado. Ver: flota estado $L · recoger: flota recoger $L · panel de cuentas: https://claude-reservas.example.com/panel"
+}
+
+# Crea (o reutiliza) la máquina de una tarea, le sube la capa y la tarea, y arranca flota-tarea en segundo plano.
+cmd__una() {
+	local L=$1 id=$2 d t m app snap tpl vcpus mem estado secretos code i
+	d=$(lote_dir "$L")
+	t=$d/$id/tarea
+	m=$(jq -r .maquina "$t/tarea.json")
+	app=$(jq -r .app "$t/tarea.json")
+	exec 3>&2
+	exec >>"$d/$id/lanzar.log" 2>&1
+	echo "=== $(date -Is) lanzar $L/$id en $m"
+	# Tope de minutos corriendo: lo que puede durar la tarea con sus valores (o FLOTA_MAX_RUN_MIN), hasta 23 h.
+	local max_run
+	max_run=${FLOTA_MAX_RUN_MIN:-$(jq -r '[(([(.rondas | tonumber? // 2), 1] | max) * 4) * ((.max_min_turno | tonumber? // 150) + (.espera_max_min | tonumber? // 120) + 3) + (.gracia_min | tonumber? // 20) + 30, 1380] | min | floor' "$t/tarea.json")}
+	snap=$(app_cfg "$app" snapshot)
+	tpl=$(app_cfg "$app" template)
+	vcpus=$(jq -r --arg d "$(app_cfg "$app" vcpus)" '.vcpus // ($d | tonumber)' "$d/lote.json")
+	mem=$(jq -r --arg d "$(app_cfg "$app" mem)" '.mem // ($d | tonumber)' "$d/lote.json")
+	secretos=CLAUDE_RESERVAS_KEY
+	# NPM_TOKEN (librería privada de los fronts) y FIREWORKS_API_KEY (probar lo que tenga IA con el modelo real, 19-nov)
+	# van si existen en Instabox: los dos son de proxy, la máquina solo ve un marcador ibsec_…
+	local sec_org s
+	sec_org=$(ib secrets ls --json 2>/dev/null || true)
+	for s in NPM_TOKEN FIREWORKS_API_KEY; do
+		jq -e --arg s "$s" '.items[] | select(.name == $s)' <<<"$sec_org" >/dev/null 2>&1 && secretos+=",$s"
+	done
+	local extra
+	extra=$(jq -r '(.secretos // []) | join(",")' "$d/lote.json")
+	[ -n "$extra" ] && secretos+=",$extra"
+	secretos=$(tr , '\n' <<<"$secretos" | awk 'NF && !v[$0]++' | paste -sd, -)
+	local info
+	info=$(ib get "$m" --json 2>/dev/null || true)
+	estado=$(printf '%s' "$info" | jq -r '.state // empty' 2>/dev/null || true)
+	if [ -n "$estado" ]; then
+		# Reutilizar solo si es de este lote y esta tarea, y si no se va a borrar pronto.
+		jq -e --arg l "$L" --arg i "$id" '.metadata.lote == $l and .metadata.tarea == $i' <<<"$info" >/dev/null || {
+			echo "  $id: ERROR, la máquina $m existe y no es de $L/$id" >&3
+			return 1
+		}
+		local quedan
+		quedan=$(quedan_min "$info")
+		if [ "$quedan" -lt "$max_run" ] && [ "$quedan" -lt 1380 ]; then
+			echo "  $id: ERROR, la máquina $m se borra sola en $quedan min y la tarea puede durar $max_run: recoge, bórrala y relanza" >&3
+			return 1
+		fi
+	fi
+	if [ -z "$estado" ]; then
+		for i in 1 2 3 4 5 6; do
+			local args=(create --name "$m" --secrets "$secretos"
+				--env "CLAUDE_RESERVAS_AGENTE=ibx-$m" --auto-suspend 0 --max-run-minutes "$max_run" --delete-after "$BORRAR_TRAS"
+				--meta flota=1 --meta "lote=$L" --meta "tarea=$id" --meta "app=$app" --fail-fast --json)
+			[ -n "$vcpus" ] && args+=(--vcpus "$vcpus" --mem-mib "$mem")
+			if [ -n "$snap" ]; then args+=(--snapshot "$snap"); else args+=(--template "${tpl:-agent-browser}"); fi
+			code=0
+			ib "${args[@]}" >"$d/$id/creada.json" 2>"$d/$id/create.err" || code=$?
+			cat "$d/$id/create.err"
+			[ "$code" = 0 ] && break
+			echo "create falló (código $code), intento $i"
+			[ "$code" = 2 ] && break # error de uso: reintentar no sirve
+			if grep -q spec_not_allowed "$d/$id/create.err"; then
+				# El snapshot fija el tamaño (el de la máquina de la que salió): se crea con ese.
+				echo "el snapshot fija el tamaño: creo sin --vcpus/--mem-mib"
+				vcpus='' && mem=''
+				continue
+			fi
+			if [ "$i" = 3 ] && [ -n "$vcpus" ] && [ "$vcpus" -gt 4 ]; then
+				vcpus=4 && mem=8192
+				echo "bajo a 4 vCPU / 8 GiB"
+			fi
+			ib get "$m" --json >/dev/null 2>&1 && break # el create sí llegó
+			sleep $((i * 15))
+		done
+		estado=$(ib get "$m" --json 2>/dev/null | jq -r '.state // empty' || true)
+		[ -n "$estado" ] || {
+			echo "ERROR: no pude crear $m" >&3
+			return 1
+		}
+	fi
+	case "$estado" in
+	stopped) ib start "$m" || {
+		echo "  $id ($m): ERROR, no arrancó (ver $d/$id/lanzar.log)" >&3
+		return 1
+	} ;;
+	paused | suspended) ib resume "$m" || {
+		echo "  $id ($m): ERROR, no se reanudó (ver $d/$id/lanzar.log)" >&3
+		return 1
+	} ;;
+	esac
+	local paquete=$d/$id/subir.tgz
+	local partes=(-C "$AQUI" capa -C "$d/$id" tarea)
+	[ -f "$d/main.bundle" ] && partes+=(-C "$d" main.bundle)
+	tar czf "$paquete" "${partes[@]}"
+	ib push "$m" "$paquete" .flota-in.tgz || {
+		echo "ERROR: no pude subir la tarea a $m" >&3
+		return 1
+	}
+	local rc=0
+	ib exec --timeout 300 --env "REHACER=${FLOTA_REHACER:-0}" "$m" -- 'set -e
+if [ -e ~/tarea/.lock ] && ! flock -n ~/tarea/.lock true; then echo YA_CORRIENDO; exit 8; fi
+rm -rf ~/.flota-in && mkdir -p ~/.flota-in && tar xzf ~/.flota-in.tgz -C ~/.flota-in && rm -f ~/.flota-in.tgz
+bash ~/.flota-in/capa/instalar-capa.sh
+if [ -f ~/tarea/estado.json ]; then
+	if [ "$REHACER" = 1 ]; then
+		p=$(cat ~/tarea/.apagado.pid 2>/dev/null || true)
+		[ -n "$p" ] && grep -qsF .apagado.pid "/proc/$p/cmdline" && kill "$p" 2>/dev/null || true
+		ts=$(date +%Y%m%d-%H%M%S)
+		rama=$(jq -r .rama ~/tarea/tarea.json)
+		repo=$(jq -r ".repo // \"\"" ~/tarea/tarea.json); repo=${repo/#\~/$HOME}
+		[ -n "$repo" ] && git -C "$repo" show-ref -q --verify "refs/heads/$rama" && git -C "$repo" branch -q -m "$rama" "$rama-viejo-$ts"
+		[ -n "$repo" ] && git -C "$repo" for-each-ref --format="%(refname)" refs/flota/ | while read -r r; do
+			git -C "$repo" update-ref "refs/flota-viejo-$ts/${r#refs/flota/}" "$r" && git -C "$repo" update-ref -d "$r"; done
+		mv ~/tarea ~/tarea.viejo-$ts
+		echo "tarea anterior movida a ~/tarea.viejo-$ts (rama $rama-viejo-$ts)"
+	elif ! cmp -s ~/.flota-in/tarea/TAREA.md ~/tarea/TAREA.md || [ "$(jq -S "del(.cuentas)" ~/.flota-in/tarea/tarea.json)" != "$(jq -S "del(.cuentas)" ~/tarea/tarea.json)" ]; then
+		echo "YA_LANZADA_DISTINTA"
+		exit 9
+	fi
+fi
+mkdir -p ~/tarea && rm -rf ~/tarea/contexto && cp -r ~/.flota-in/tarea/. ~/tarea/
+[ -f ~/.flota-in/main.bundle ] && cp ~/.flota-in/main.bundle ~/tarea/main.bundle
+rm -rf ~/.flota-in' || rc=$?
+	if [ "$rc" = 8 ]; then
+		echo "  $id ($m): flota-tarea sigue corriendo ahí; espera a que termine (o flota parar) antes de relanzar o rehacer" >&3
+		return 1
+	elif [ "$rc" = 9 ]; then
+		echo "  $id ($m): ya se lanzó con otra TAREA.md o tarea.json; para rehacerla desde cero: flota lanzar <lote> --solo $id --rehacer (o flota reintentar para retomar)" >&3
+		return 1
+	elif [ "$rc" != 0 ]; then
+		echo "  $id ($m): ERROR, no pude instalar la capa (ver $d/$id/lanzar.log)" >&3
+		return 1
+	fi
+	ib exec --background --json "$m" -- 'flota-tarea' >"$d/$id/job.json" || {
+		echo "ERROR: no pude arrancar flota-tarea en $m" >&3
+		return 1
+	}
+	echo "  $id → $m: corriendo (job $(jq -r '.jobId // "?"' "$d/$id/job.json"))" >&3
+}
+
+# ---------------------------------------------------------------------------------------------- estado
+estado_vivo() { # estado_vivo <lote> <máquina> <id> <estado de instabox>
+	local d f
+	d=$(lote_dir "$1")/$3
+	f=$d/estado.json
+	mkdir -p "$d"
+	if [ "$4" = running ]; then
+		ib exec --timeout 40 "$2" -- 'cat ~/tarea/estado.json 2>/dev/null || echo "{}"' >"$f.tmp" 2>/dev/null && jq -e . "$f.tmp" >/dev/null 2>&1 &&
+			mv -f "$f.tmp" "$f" || rm -f "$f.tmp"
+	fi
+	[ -f "$d/recogido/estado.json" ] && [ ! -f "$f" ] && cp "$d/recogido/estado.json" "$f"
+	true
+}
+
+cmd_estado() {
+	local L=${1:-} json=0
+	[ "${2:-}" = --json ] && json=1
+	local d
+	d=$(lote_dir "$L")
+	[ -f "$d/lote.json" ] || die "no conozco el lote $L ($d)"
+	local maqs
+	maqs=$(maquinas_del_lote "$L")
+	if [ -n "$maqs" ]; then
+		jq -r '[.nombre, .id, .estado] | @tsv' <<<"$maqs" | xargs -r -P "$PARALELO" -L1 bash -c '"$0" _estado1 "$1" "$2" "$3" "$4"' "$0" "$L"
+	fi
+	local filas
+	filas=$(jq -r '.tareas[].id | tostring' "$d/lote.json" | while read -r id; do
+		local mq e
+		mq=$(jq -c --arg id "$id" 'select(.id == $id)' <<<"$maqs" | head -1)
+		e=$(cat "$d/$id/estado.json" 2>/dev/null || echo '{}')
+		jq -n -c --arg id "$id" --argjson m "${mq:-null}" --argjson e "$e" '
+			{id:$id, maquina:($m.nombre // "—"), instabox:($m.estado // "sin máquina"),
+			 fase:($e.fase // "—"), ronda:($e.ronda // null), resultado:($e.resultado // null), veredicto:($e.veredicto // null),
+			 min:(if $e.inicio then ((((($e.fin // (now|todate)) | fromdate) - ($e.inicio | fromdate)) / 60) | floor) else null end),
+			 costo:($e.costo_usd // null), cuentas:(($e.cuentas // []) | map(split("@")[0]) | join(","))}'
+	done)
+	if [ "$json" = 1 ]; then
+		jq -s . <<<"$filas"
+		return 0
+	fi
+	{
+		printf 'TAREA\tMÁQUINA\tINSTABOX\tFASE\tR\tRESULTADO\tVEREDICTO\tMIN\tUS$\tCUENTAS\n'
+		jq -r '[.id, .maquina, .instabox, .fase, (.ronda // "—"), (.resultado // "—"), (.veredicto // "—"), (.min // "—"), (if .costo then (.costo * 100 | round / 100) else "—" end), (if .cuentas == "" then "—" else .cuentas end)] | @tsv' <<<"$filas"
+	} | column -t -s $'\t'
+	local res
+	res=$(reservas_json 2>/dev/null | jq -r --arg l "$L/" '[.reservas_abiertas[]? | select((.tarea // "") | startswith($l))] | length' 2>/dev/null || echo '?')
+	echo
+	echo "Reservas de cuenta abiertas del lote: $res   (todas: flota reservas · panel: https://claude-reservas.example.com/panel)"
+}
+cmd__estado1() { estado_vivo "$1" "$2" "$3" "$4"; }
+
+reservas_json() { CLAUDE_RESERVAS_ENV=$FLOTA_RESERVAS_ENV node "$AQUI/capa/claude-tarea" estado --json; }
+cmd_reservas() { CLAUDE_RESERVAS_ENV=$FLOTA_RESERVAS_ENV node "$AQUI/capa/claude-tarea" estado "$@"; }
+
+# ---------------------------------------------------------------------------------------------- recoger
+cmd_recoger() {
+	local L="" solo="" apagar=0
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--solo) solo=$2 && shift 2 ;;
+		--apagar) apagar=1 && shift ;;
+		*) L=$1 && shift ;;
+		esac
+	done
+	local d
+	d=$(lote_dir "$L")
+	maquinas_del_lote "$L" | jq -r '[.nombre, .id, .estado] | @tsv' | while IFS=$'\t' read -r m id st; do
+		[ -z "$solo" ] || [[ ",$solo," == *",$id,"* ]] || continue
+		printf '%s\t%s\t%s\n' "$m" "$id" "$st"
+	done | xargs -r -P "$PARALELO" -L1 bash -c '"$0" _recoger1 "$1" "$2" "$3" "$4" "$5"' "$0" "$L" "$apagar"
+	log "recogido en $d/<id>/recogido/ · informe: flota informe $L"
+}
+
+cmd__recoger1() {
+	local L=$1 apagar=$2 m=$3 id=$4 st=$5 d arrancada=0 fase
+	d=$(lote_dir "$L")/$id
+	mkdir -p "$d"
+	case "$st" in
+	stopped) ib start "$m" >/dev/null && arrancada=1 ;;
+	paused | suspended) ib resume "$m" >/dev/null ;;
+	esac
+	if ! ib exec --timeout 180 "$m" -- 'cd ~/tarea 2>/dev/null || exit 3
+rm -f /tmp/flota-recoger.tgz
+tar czf /tmp/flota-recoger.tgz --ignore-failed-read estado.json entrega salida avance.md TAREA.md tarea.json prompts 2>/dev/null
+test -s /tmp/flota-recoger.tgz' >/dev/null 2>&1; then
+		echo "  $id ($m): sin ~/tarea o no pude empaquetar"
+		[ "$arrancada" = 1 ] && ib stop "$m" --no-wait >/dev/null 2>&1
+		return 0
+	fi
+	rm -rf "$d/recogido.tmp" && mkdir -p "$d/recogido.tmp"
+	if ib pull "$m" /tmp/flota-recoger.tgz "$d/recogido.tgz" >/dev/null 2>&1 && tar xzf "$d/recogido.tgz" -C "$d/recogido.tmp"; then
+		# Nada de enlaces simbólicos desde la máquina: podrían apuntar a archivos de esta PC.
+		find "$d/recogido.tmp" -type l -print -delete | sed "s|^|  $id: enlace descartado: |"
+		rm -rf "$d/recogido" && mv "$d/recogido.tmp" "$d/recogido" && rm -f "$d/recogido.tgz"
+		[ -f "$d/recogido/estado.json" ] && [ ! -L "$d/recogido/estado.json" ] && cp "$d/recogido/estado.json" "$d/estado.json"
+	else
+		echo "  $id ($m): no pude bajar la entrega"
+		rm -rf "$d/recogido.tmp"
+	fi
+	fase=$(jq -r '.fase // "?"' "$d/recogido/estado.json" 2>/dev/null || echo '?')
+	case "$fase" in terminada | fallida* | pausada*) final=1 ;; *) final=0 ;; esac
+	# Si se encendió solo para recoger, se vuelve a apagar (para seguir una tarea a medias está `flota reintentar`).
+	if [ "$apagar" = 1 ] || [ "$arrancada" = 1 ]; then
+		ib stop "$m" --no-wait >/dev/null 2>&1 && fase="$fase (apagada)"
+	fi
+	echo "  $id ($m): $fase"
+}
+
+# ---------------------------------------------------------------------------------------------- informe
+cmd_informe() {
+	local d
+	d=$(lote_dir "${1:-}")
+	[ -f "$d/lote.json" ] || die "no conozco el lote ${1:-}"
+	python3 "$AQUI/informe.py" "$d" && log "informe: $d/INFORME.md"
+}
+
+# ---------------------------------------------------------------------------------------------- una máquina
+maquina_de_tarea() {
+	local d
+	d=$(lote_dir "$1")
+	[ -n "${2:-}" ] || die "falta el id de la tarea"
+	jq -r .maquina "$d/$2/tarea/tarea.json" 2>/dev/null || maquina_de "$1" "$2"
+}
+cmd_entrar() { ib ssh "$(maquina_de_tarea "$@")"; }
+cmd_reintentar() {
+	local m st antes
+	m=$(maquina_de_tarea "$@")
+	st=$(ib get "$m" --json | jq -r .state)
+	case "$st" in stopped) ib start "$m" ;; paused | suspended) ib resume "$m" ;; esac
+	local q rc=0
+	q=$(quedan_min "$(ib get "$m" --json)")
+	[ "$q" -ge 120 ] || [ "${3:-}" = --forzar ] || die "$m se borra sola en $q min: recoge primero (o --forzar)"
+	ib exec "$m" -- '[ -f ~/tarea/tarea.json ] || exit 7; flock -n ~/tarea/.lock true || exit 8' >/dev/null 2>&1 || rc=$?
+	case "$rc" in
+	0) ;;
+	7) die "no hay tarea en $m: relánzala con flota lanzar" ;;
+	8) die "flota-tarea sigue corriendo en $m (ver: flota estado)" ;;
+	*) die "no pude hablar con $m (código $rc)" ;;
+	esac
+	antes=$(ib exec "$m" -- 'rm -f ~/tarea/.no-apagar; flota-tarea estado | jq -c "{fase, corrida}"')
+	echo "antes: $antes"
+	ib exec --background --json "$m" -- 'flota-tarea' >/dev/null
+	sleep 5
+	echo "ahora: $(ib exec "$m" -- 'flota-tarea estado | jq -c "{fase, corrida}"')"
+}
+cmd_parar() {
+	maquinas_del_lote "$(basename "$(lote_dir "${1:-}")")" | jq -r 'select(.estado != "stopped") | .nombre' |
+		xargs -r -P "$PARALELO" -I{} bash -c 'instabox stop "$0" --no-wait >/dev/null 2>&1 && echo "  parada: $0"' {}
+}
+cmd_borrar() {
+	local L=${1:-}
+	lote_dir "$L" >/dev/null
+	[ "${2:-}" = --si ] || die "borrar elimina las máquinas del lote $L y sus discos: confirma con  flota borrar $L --si  (lo recogido queda en lotes/$L/)"
+	maquinas_del_lote "$L" | jq -r .nombre | xargs -r -P "$PARALELO" -I{} bash -c 'instabox rm "$0" --yes >/dev/null 2>&1 && echo "  borrada: $0"' {}
+}
+
+# ---------------------------------------------------------------------------------------------- snapshot
+cmd_snapshot() {
+	local app=${1:-} nombre="" base m
+	shift || true
+	[ "${1:-}" = --nombre ] && nombre=${2:-}
+	base=$(app_cfg "$app" snapshot_base)
+	[ -n "$base" ] || die "uso: flota snapshot <app con snapshot_base en apps.json> [--nombre N]"
+	nombre=${nombre:-$(app_cfg "$app" prefijo)-agentes-$(date +%d%b | tr 'A-Z' 'a-z')}
+	m=flota-snap-$app
+	ib snapshot ls --json | jq -e --arg n "$nombre" 'any(.[]; .name == $n)' >/dev/null && die "ya existe el snapshot $nombre (usa --nombre)"
+	ib get "$m" --json >/dev/null 2>&1 && die "ya existe la máquina $m (bórrala o termina ese armado antes)"
+	log "armando $nombre desde $base en la máquina $m"
+	# Las máquinas que salgan del snapshot tendrán el tamaño de esta: el de la app.
+	ib create --name "$m" --snapshot "$base" --vcpus "$(app_cfg "$app" vcpus)" --mem-mib "$(app_cfg "$app" mem)" --secrets CLAUDE_RESERVAS_KEY \
+		--auto-suspend 0 --delete-after 6h --meta flota=1 --meta rol=snapshot --meta "app=$app" --json >/dev/null
+	local paquete
+	paquete=$(mktemp --suffix=.tgz)
+	tar czf "$paquete" -C "$AQUI" capa
+	ib push "$m" "$paquete" .flota-capa.tgz && rm -f "$paquete"
+	ib exec --timeout 300 "$m" -- 'set -e
+rm -rf ~/.flota-in && mkdir -p ~/.flota-in && tar xzf ~/.flota-capa.tgz -C ~/.flota-in && rm -f ~/.flota-capa.tgz
+bash ~/.flota-in/capa/instalar-capa.sh && rm -rf ~/.flota-in
+claude-tarea yo | tail -1'
+	local sha
+	sha=$(ib exec "$m" -- 'git -C ~/Funnelchat rev-parse origin/main 2>/dev/null || true' | tr -d '[:space:]')
+	ib stop "$m"
+	# El save tarda en responder con discos grandes: se pide sin esperar y se sigue con snapshot ls.
+	local i
+	for i in 1 2 3; do
+		ib snapshot save "$m" --name "$nombre" --no-wait \
+			--description "$base + capa de agentes de la flota v$(cut -d' ' -f1 "$AQUI/capa/VERSION") (claude-tarea $(cut -c1-12 "$AQUI/capa/claude-tarea.sha1"), flota-tarea, prompts; llave por el secreto CLAUDE_RESERVAS_KEY)" >/dev/null && break
+		ib snapshot ls --json | jq -e --arg n "$nombre" 'any(.[]; .name == $n)' >/dev/null && break
+		sleep 20
+	done
+	local listo=0
+	for i in $(seq 1 120); do
+		if ib snapshot ls --json | jq -e --arg n "$nombre" 'any(.[]; .name == $n and ((.status // "ready") == "ready"))' >/dev/null; then
+			listo=1
+			break
+		fi
+		sleep 10
+	done
+	[ "$listo" = 1 ] || die "$nombre no quedó listo en 20 min; la máquina $m queda para revisar (apps.json sin cambios)"
+	ib rm "$m" --yes >/dev/null
+	(
+		flock 9
+		tmp=$(mktemp)
+		jq --arg a "$app" --arg n "$nombre" --arg b "${sha:0:10}" '.[$a].snapshot = $n | (if $b != "" then .[$a].base = $b else . end)' "$APPS" >"$tmp" && mv "$tmp" "$APPS"
+	) 9>"$APPS.lock"
+	log "listo: snapshot $nombre (apps.json actualizado: $app usa $nombre)"
+}
+
+# Entrega a Jerry 2.0: copia a hermes:~/entrada/instabox/<lote>-<id>/ lo recogido de cada tarea terminada
+# (cambios.patch, resultado.json, veredictos, informe, chequeos y medios/), más un ENTREGA.json con lo que hay que hacer.
+cmd_entregar() {
+	local L="" solo="" todas=0
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--solo) solo=$2 && shift 2 ;;
+		--todas) todas=1 && shift ;; # también dudosas/refutadas (por defecto, solo confirmadas)
+		*) L=$1 && shift ;;
+		esac
+	done
+	local d dest=${FLOTA_ENTREGA_DESTINO:-hermes:entrada/instabox}
+	d=$(lote_dir "$L")
+	[ -f "$d/lote.json" ] || die "no conozco el lote $L"
+	local tmp n=0 id r v
+	tmp=$(mktemp -d)
+	for id in $(jq -r '.tareas[].id | tostring' "$d/lote.json"); do
+		[ -z "$solo" ] || [[ ",$solo," == *",$id,"* ]] || continue
+		# 19-nov, Juan: en Torre solo quedan los temas importantes de front y lo nuevo; el resto se aparta (sale de
+		# hermes:~/entrada/instabox) y no se vuelve a entregar. Lista: apartadas.txt, una carpeta <lote>-<id> por línea.
+		grep -qxF "$L-$id" "$AQUI/apartadas.txt" 2>/dev/null && continue
+		r=$d/$id/recogido
+		[ -f "$r/entrega/resultado.json" ] || continue
+		v=$(jq -r '.veredicto // ""' "$r/estado.json" 2>/dev/null)
+		[ "$todas" = 1 ] || [ "$v" = confirmado ] || continue
+		mkdir -p "$tmp/$L-$id"
+		cp -r "$r/entrega/." "$tmp/$L-$id/"
+		cp "$r/tarea.json" "$r/TAREA.md" "$tmp/$L-$id/" 2>/dev/null || true
+		local sha="" titulo wapi=false
+		[ -s "$r/entrega/cambios.patch" ] && sha=$(sha256sum "$r/entrega/cambios.patch" | cut -d' ' -f1)
+		titulo=$(grep -m1 '^#' "$r/TAREA.md" 2>/dev/null | sed -E 's/^#+ *//; s/^(TAREA|Tarea) *[—:-] *//' | cut -c1-200)
+		grep -qE '^[AMDR][0-9]*[[:space:]].*(packages/wapi-gateway|apps/wapi-go)/' "$r/entrega/archivos.txt" 2>/dev/null && wapi=true
+		[ "$(jq -r .app "$r/tarea.json")" = wapi-gateway ] && wapi=true
+		jq -n --slurpfile t "$r/tarea.json" --slurpfile e "$r/estado.json" --slurpfile res "$r/entrega/resultado.json" \
+			--slurpfile ch <(cat "$r/entrega/chequeos.json" 2>/dev/null || echo '{}') \
+			--slurpfile v <(ls "$r"/entrega/veredicto-*.json 2>/dev/null | sort -t- -k2 -n | tail -1 | xargs -r cat || echo '{}') \
+			--arg sha "$sha" --arg titulo "$titulo" --argjson wapi "$wapi" \
+			--argjson medios "$(cd "$r/entrega" && find medios -maxdepth 1 -type f 2>/dev/null | sort | jq -R . | jq -s .)" '
+			{origen:"instabox-flota", lote:$t[0].lote, id:$t[0].id, app:$t[0].app, tipo:$t[0].tipo, issue:$t[0].issue, pr:$t[0].pr,
+			 rama:$t[0].rama, base:$e[0].base_sha,
+			 head_original:(if $t[0].pr then $e[0].inicio_rama else null end),
+			 titulo:$titulo, veredicto:$e[0].veredicto, verificador:($v[0].resumen // null),
+			 estado:$res[0].estado, resumen:$res[0].resumen,
+			 tiene_patch:($sha != ""), sha256_patch:$sha, commits:($ch[0].commits // 0),
+			 solo_diagnostico:(($sha == "") or ($res[0].estado | IN("diagnostico","bloqueado","sin_cambios"))),
+			 requiere_migracion:(($res[0].requiere_migracion // false) or ((($ch[0].migraciones_nuevas // []) | length) > 0)),
+			 requiere_juan_a_mano:$wapi,
+			 front_visible:(($res[0].toca_front // false) or (($medios | length) > 0)),
+			 evidencia:$medios,
+			 que_hacer:(if $t[0].pr then "actualizar el PR #\($t[0].pr) (rama \($t[0].rama)) con cambios.patch sobre main" else "abrir PR desde main con cambios.patch" end)}' \
+			>"$tmp/$L-$id/ENTREGA.json"
+		n=$((n + 1))
+	done
+	[ "$n" -gt 0 ] || {
+		rm -rf "$tmp"
+		die "nada para entregar en $L (¿recogiste? por defecto solo van las confirmadas; --todas para el resto)"
+	}
+	if [[ $dest == *:* ]]; then
+		local host=${dest%%:*} ruta=${dest#*:}
+		tar czf - -C "$tmp" . | ssh "$host" "mkdir -p '$ruta' && tar xzf - -C '$ruta'"
+	else # destino local (la flota corre en hermes, 20-nov): FLOTA_ENTREGA_DESTINO=$HOME/entrada/instabox
+		mkdir -p "$dest" && tar czf - -C "$tmp" . | tar xzf - -C "$dest"
+	fi
+	rm -rf "$tmp"
+	log "$n tarea(s) entregadas en $dest/$L-<id>/ (ENTREGA.json, cambios.patch, resultado.json, veredicto-*.json, medios/)"
+}
+
+cmd_apps() { jq -r 'to_entries[] | "\(.key)\t\(.value.snapshot // ("plantilla " + .value.template))\tbase \(.value.base // "—")\t\(.value.vcpus) vCPU"' "$APPS" | column -t -s $'\t'; }
+
+# ---------------------------------------------------------------------------------------------- main
+c=${1:-ayuda}
+shift || true
+case "$c" in
+lanzar) cmd_lanzar "$@" ;;
+estado) cmd_estado "$@" ;;
+recoger) cmd_recoger "$@" ;;
+entregar) cmd_entregar "$@" ;;
+informe) cmd_informe "$@" ;;
+reintentar) cmd_reintentar "$@" ;;
+entrar) cmd_entrar "$@" ;;
+parar) cmd_parar "$@" ;;
+borrar) cmd_borrar "$@" ;;
+contexto) cmd_contexto "$@" ;;
+reservas) cmd_reservas "$@" ;;
+snapshot) cmd_snapshot "$@" ;;
+apps) cmd_apps ;;
+_una) cmd__una "$@" ;;
+_estado1) cmd__estado1 "$@" ;;
+_recoger1) cmd__recoger1 "$@" ;;
+ayuda | -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+*) die "comando desconocido: $c (flota ayuda)" ;;
+esac

@@ -1,0 +1,10 @@
+[Unit]
+Description=Cada 5 min: correo de Jerry
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

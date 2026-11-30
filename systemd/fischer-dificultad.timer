@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: clasificación de dificultad de issues cada 6 h
+
+[Timer]
+OnCalendar=*-*-* 03,09,15,21:20
+Persistent=true
+
+[Install]
+WantedBy=timers.target

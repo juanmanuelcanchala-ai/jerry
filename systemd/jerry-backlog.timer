@@ -1,0 +1,8 @@
+[Unit]
+Description=Cada 10 min: backlog de Jerry (solo llena lugares libres de los talleres)
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=10min
+Persistent=true
+[Install]
+WantedBy=timers.target

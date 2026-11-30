@@ -1,0 +1,10 @@
+[Unit]
+Description=Jerry: QA sintético diario (flujos críticos en producción con la cuenta de QA; interruptor state/qa-sintetico-off)
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=75min
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/pipeline/qa/qa-sintetico.py --todos
+StandardOutput=append:%h/pipeline/logs/qa-sintetico.log
+StandardError=append:%h/pipeline/logs/qa-sintetico.log

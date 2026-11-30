@@ -1,0 +1,11 @@
+[Unit]
+Description=Jerry 2.0: importa las entregas de la flota de Instabox que Juan aprobó en Torre (rama del PR o PR nuevo)
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/importar-flota.py
+StandardOutput=append:/home/hermes/pipeline/logs/importar-flota.log
+StandardError=append:/home/hermes/pipeline/logs/importar-flota.log
+TimeoutStartSec=3600

@@ -1,0 +1,138 @@
+{
+  "_nota": "16-nov (B104): personas del servidor de Discord con su login de GitHub (lo usa dm_bandeja.py). Logins verificados el 16-nov como miembros de la org Funnelchat20: dev-horacio = «Horacio» (sus commits van como Horacio Kent), dev-martin = «Martín Hierro», dev-francisco = «Francisco Cid» (sin issues todavía). Sin confirmar: el rol de Francisco (quedó como dev). rol: approver | cto | po | dev. «avisos»: false = sin avisos proactivos de specs en «aclarar» (Horacio, CTO: Juan, 16-nov, «es solo para que le mande mensajes»).",
+  "_nota_whatsapp": "16-nov (WhatsApp de Jerry, +57 300 000 0102): «whatsapp» (opcional) = lista de números en E.164 (+57 300 123 4567) o JID (573001234567@s.whatsapp.net, o 1234…@lid cuando WhatsApp esconde el número). Un mensaje de esos números se atiende como un DM de Discord de esa persona (misma ficha). En la entrada de Juan va su número: así sus mensajes no se contestan ni se le avisan como de un desconocido. Un número en dos personas no vale para ninguna. Para cortarle ya el acceso a un número (esté acá o lo haya aprobado Juan con una reacción): python3 ~/.hermes/scripts/dm_bandeja.py --wa-bloquear <número>. Lo usa dm_bandeja.py.",
+  "_nota_email": "17-nov (correo de Jerry, jerry@funnelchat.com): «email» (opcional) = lista de direcciones de correo de la persona, en minúscula. Un correo a jerry@funnelchat.com desde una de ellas (con DKIM válido de su dominio) se atiende como un pedido de esa persona (correo-jerry.py → encargo que se contesta por correo); en el aprobador, como de Juan. Las cuentas @funnelchat.com que no estén acá también se atienden, sin prioridad y nombradas por su dirección. Una dirección en dos personas no vale para ninguna. Sin direcciones inventadas: las dice Juan.",
+  "1000000000000000304": {
+    "nombre": "Juan",
+    "discord": "juan_discord",
+    "github": [
+      "juanmanuelcanchala-ai"
+    ],
+    "rol": "approver",
+    "whatsapp": [
+      "+573000000101",
+      "100000000000203@lid"
+    ]
+  },
+  "100000000000000312": {
+    "nombre": "Horacio",
+    "discord": "horacio_discord",
+    "github": [
+      "dev-horacio"
+    ],
+    "rol": "cto",
+    "avisos": false,
+    "whatsapp": []
+  },
+  "1000000000000000315": {
+    "nombre": "Ana",
+    "discord": "ana_discord",
+    "github": [
+      "dev-ana"
+    ],
+    "rol": "po",
+    "whatsapp": [
+      "100000000000205@lid"
+    ]
+  },
+  "1000000000000000309": {
+    "nombre": "Cristian Ruiz",
+    "discord": "cristian_discord",
+    "github": [
+      "dev-cristian"
+    ],
+    "rol": "dev",
+    "whatsapp": [
+      "100000000000206@lid"
+    ]
+  },
+  "1000000000000000314": {
+    "nombre": "Cristian Dato",
+    "discord": "cdavid_discord",
+    "github": [
+      "dev-cdavid"
+    ],
+    "rol": "dev",
+    "whatsapp": []
+  },
+  "100000000000000316": {
+    "nombre": "Martín",
+    "discord": "martin_discord",
+    "github": [
+      "dev-martin"
+    ],
+    "rol": "dev",
+    "whatsapp": [
+      "+5490000000107"
+    ]
+  },
+  "100000000000000313": {
+    "nombre": "Francisco",
+    "discord": "francisco_discord",
+    "github": [
+      "dev-francisco"
+    ],
+    "rol": "cmo",
+    "whatsapp": [
+      "+56900000108"
+    ],
+    "privilegios": true,
+    "nota": "Cofundador de FunnelChat (Francisco Cid). Trato muy cordial y respetuoso; lo que pida es prioridad 1 (Juan, 17-nov)."
+  },
+  "wa-alejandro": {
+    "nombre": "Alejandro",
+    "github": [
+      "dev-alejandro"
+    ],
+    "rol": "dev",
+    "whatsapp": [
+      "+5490000000104"
+    ],
+    "privilegios": [
+      "pedidos_directos",
+      "prioridad"
+    ],
+    "avisos": false
+  },
+  "wa-alejo": {
+    "nombre": "Alejo Roca",
+    "github": [],
+    "rol": "equipo",
+    "whatsapp": [
+      "100000000000202@lid"
+    ],
+    "privilegios": [
+      "pedidos_directos",
+      "prioridad"
+    ],
+    "avisos": false
+  },
+  "wa-mayra": {
+    "nombre": "Mayra",
+    "github": [],
+    "rol": "soporte",
+    "whatsapp": [
+      "+5490000000106"
+    ],
+    "avisos": false
+  },
+  "wa-nati": {
+    "nombre": "Nati Vela",
+    "github": [],
+    "rol": "equipo",
+    "whatsapp": [
+      "10000000000208@lid"
+    ],
+    "avisos": false
+  },
+  "_nota_whatsapp_16nov": "16-nov (operador, identificados por Juan): números de WhatsApp del equipo. Claves «wa-…» = personas solo de WhatsApp (sin Discord: la bandeja no les abre DM de Discord). «privilegios» (Alejandro y Alejo: pedidos directos con prioridad) todavía no lo usa el código: va en la segunda vuelta. «Yas✨» (+56900000111) sin confirmar: los decide Juan con una reacción. 17-nov: la Laura de soporte que reporta en el grupo temporal es «Laura Alba» (100000000000204@lid, nombre guardado por Juan). «Laura Asesora de Funnelchat» (+5490000000105) quedó sin confirmar: si vuelve a escribir, la decide Juan con una reacción.",
+  "wa-laura": {
+    "nombre": "Laura Alba",
+    "github": [],
+    "rol": "soporte",
+    "whatsapp": [
+      "100000000000204@lid"
+    ],
+    "avisos": false
+  }
+}

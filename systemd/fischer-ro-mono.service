@@ -1,0 +1,8 @@
+[Unit]
+Description=Fischer: ~/repos/ro/Funnelchat en origin/main (sync-repos --ro-mono, 23-nov)
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/flock -n %h/pipeline/state/ro-mono.lock /usr/bin/python3 %h/.hermes/scripts/sync-repos.py --ro-mono
+TimeoutStartSec=15min

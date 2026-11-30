@@ -1,0 +1,121 @@
+# Política de riesgo del Gatekeeper (mapa de agentes). La aplica ~/pipeline/gatekeeper.py tal cual:
+# el nivel de un PR es el MÁS ALTO de las reglas que disparan (nunca baja), y la decisión sale de ese nivel.
+# 21-oct (auditoría de Horacio): ya NO es modo sombra. merge-auto.py usa este nivel (nivel_actual, por nombre de regla):
+# alto = segundo revisor antes de mergear; crítico o bloqueos = queda para Juan.
+
+niveles: [bajo, medio, alto, critico]
+
+decision_por_nivel:
+  bajo: auto          # podría desplegarse solo
+  medio: auto
+  alto: humano        # necesita el checklist humano
+  critico: humano
+
+bloquear_si:          # bloqueo: vuelve al implementador con instrucciones
+  auditor_bloqueantes: 1
+  atacante_confirmados: 1
+  gates_en_rojo: true
+
+reglas:
+  # Ajuste del 16-oct (Juan: "el gatekeeper exagera"): crítico/alto solo para riesgos reales del back; lo que es
+  # solo pantalla, una palabra clave o tamaño queda en medio (pista para quien revisa, no frena el deploy).
+  # 27-nov (Juan: «esas reglas de riesgo revisa si en verdad son tan críticas, si no quítalas también para acelerar»): en
+  # 600 PRs del 13 al 27-nov, 164 salían críticos y muchos por una palabra en la ruta (un .env.example, el middleware que
+  # limita el tiempo de las consultas, guías .md de Nova, la página de login del front, el README de un ejemplo OAuth).
+  # Crítico queda solo para el código (no docs, config de ejemplo ni pantallas .tsx/.jsx) que mueve plata, autentica,
+  # da permisos o despliega; el resto de esas áreas pasa a «alto»: el camino rápido lo saca con el revisor y el CI, y
+  # merge-auto le pide segundo revisor. Migraciones siguen críticas. Simulación y decisión en cambios-operador.md (27-nov).
+  - nombre: pagos y facturación (back)
+    nivel: critico
+    # lo que cobra o da lo pagado: módulos Payment y Wallet, las rutas de pagos, Stripe/Hotmart, checkout, suscripciones,
+    # cargos y reembolsos, y en facturación lo que ejecuta (Controller, Action, Job, Command, Listener). No: servicios,
+    # resources y datos de facturación para mostrar, facturas/recibos, alertas, uso del ciclo (van en el alto de abajo)
+    rutas: '(?i)^(?!.*(\.(md|mdx|txt|svg|png|jpe?g|gif|json|ya?ml|css|scss|html|tsx|jsx|example|sample|dist|blade\.php)$|(^|/)README)).*(^|/)(back|backend|app|api|services?)/.*(Modules/(Payment|Wallet)/|routes/api/payments|stripe|hotmart|wallet|checkout|charge|refund|reembolso|cobro|subscription|(payment|billing|invoice|factura|pago)([^/]*/)*[^/]*(Controller|Action|Job|Command|Listener)[^/]*$)'
+  - nombre: facturación y planes (resto del back)
+    nivel: alto
+    rutas: '(?i)^(?!.*(\.(md|mdx|txt|svg|png|jpe?g|gif|json|ya?ml|css|scss|html|tsx|jsx|example|sample|dist|blade\.php)$|(^|/)README)).*(^|/)(back|backend|app|api|services?)/.*(payment|billing|invoice|subscription|factura|pago)'
+  - nombre: pantallas de pagos (front)
+    nivel: medio
+    rutas: '(?i)(^|/)(front|panel|src|frontend)/.*(payment|billing|stripe|hotmart|wallet|invoice|subscription|checkout|cobro|factura|pago)'
+  - nombre: autenticación y permisos (back)
+    nivel: critico
+    # carpetas auth/guards/policies, archivos de login y contraseñas (el nombre, no una carpeta como FirstLoginForm),
+    # sanctum/jwt, y los middleware que autentican o dan acceso (Authenticate, Verify…, …ApiKeys, Staff…); no los que
+    # limitan tiempos, frenan pedidos o prenden una función. Las vistas .blade.php tampoco
+    rutas: '(?i)^(?!.*(\.(md|mdx|txt|svg|png|jpe?g|gif|json|ya?ml|css|scss|html|tsx|jsx|example|sample|dist|blade\.php)$|(^|/)README)).*(^|/)(back|backend|app|api)/.*((^|/)(auth|policies|guards?)/|sanctum|jwt|(^|/)[^/]*(login|password)[^/]*$|AuthServiceProvider|(^|/)middleware/[^/]*(auth|verify|api_?keys?|token|signature|session|csrf|permission|role|staff|admin|impersonat|access)[^/]*$)'
+  - nombre: middleware y OAuth de integraciones (back)
+    nivel: alto
+    rutas: '(?i)^(?!.*(\.(md|mdx|txt|svg|png|jpe?g|gif|json|ya?ml|css|scss|html|tsx|jsx|example|sample|dist|blade\.php)$|(^|/)README)).*(^|/)(back|backend|app|api)/.*((^|/)middleware/|oauth)'
+  - nombre: infraestructura y despliegue
+    nivel: critico
+    # .github: solo workflows, actions y CODEOWNERS; las plantillas de PR o issues son documentación (17-oct).
+    # 27-nov: fuera los .md/README y los .env de ejemplo o de pruebas (.env.example, .env.testing…); el .env real y el
+    # .env.production.encrypted siguen. Dockerfile y docker-compose bajan a «imagen y contenedores» (alto): un deploy que
+    # no levanta queda en rojo y frena la app, no llega a producción
+    rutas: '^(?!.*(\.md$|(^|/)README|(^|/)\.env\.(example|sample|dist|template|testing|test|ci|dusk[^/]*|local)$))(.*(^|/)(\.github/(workflows|actions)/|infra/|terraform/)|(.*/)?(\.github/CODEOWNERS|CODEOWNERS|vapor\.yml|serverless\.yml|\.env[^/]*)$)'
+  - nombre: imagen y contenedores
+    nivel: alto
+    rutas: '(^|/)(Dockerfile[^/]*|docker-compose[^/]*)$'
+  # 17-oct, Juan: las migraciones son extremadamente peligrosas; Fischer todavía no puede sacarlas (siempre las mergea Juan)
+  # 17-nov (plan v3 §2.3 e, objeción S3): patrón único de migraciones (el de antes no veía alembic_postgres/versions)
+  - nombre: migraciones de base de datos
+    nivel: critico
+    rutas: '(^|/)(database/migrations|alembic[^/]*/versions|migrations)/'
+  - nombre: webhooks entrantes (back)
+    nivel: alto
+    rutas: '(?i)(^|/)(back|backend|app|api)/.*(webhook|inbound|interop)'
+  - nombre: datos de otras cuentas
+    nivel: medio
+    contenido: '(?i)\b(tenant_id|workspace_id|account_id|owner_id)\b'
+  - nombre: dependencias nuevas
+    nivel: alto
+    auditor: 'dependencias nuevas'
+  - nombre: contrato entre servicios
+    nivel: alto
+    auditor: 'ruta\(s\) de API|constructor de un job'
+  - nombre: migración destructiva
+    nivel: critico
+    auditor: 'migración nueva destructiva'
+  - nombre: tests existentes con menos aserciones
+    nivel: alto
+    auditor: 'aserción\(es\) menos'
+  # 21-oct (auditoría de Horacio): casos reales que salieron en bajo/medio. Van a segundo revisor (alto); el nivel nunca baja.
+  - nombre: área revertida hace poco     # communities#1699 volvió a tocar lo que #1627 revirtió el 14-oct
+    nivel: alto
+    auditor: 'revert reciente'
+  - nombre: silencia errores             # accounts#1149: una regex más en ignoreErrors en vez de arreglar la causa
+    nivel: alto
+    auditor: 'silencia un error'
+  - nombre: control de acceso solo en el front   # accounts#1155 (#841): «solo el dueño / desde Growth» sin validar en el back
+    nivel: alto
+    auditor: 'solo en el front'
+  - nombre: secreto hacia el modelo      # nova#685: la tool le devuelve al modelo el whsec_…, que queda en historial y logs
+    nivel: alto
+    # la palabra en lo agregado a esos archivos (gatekeeper.py del 21-oct; uno anterior ignora esta clave).
+    # Con \b: en nova#834 disparaba por «list_api_keys», el nombre de una tool citado en un comentario
+    contenido_en_rutas:
+      rutas: '(^|/)nova/backend/.*(tool|registry)|(^|/)nova-mcp-tool/'
+      contenido: '(?i)whsec_|\bsecret\b|\bapi_key\b|\baccess_token\b'
+  # tests débiles (nova#725, conversations#2438): medio, para que el revisor lo vea sin mandar todo nova a segundo revisor
+  # (un tercio de sus tests leen el prompt y en un cambio de solo texto fijarlo es lo correcto)
+  - nombre: test débil
+    nivel: medio
+    auditor: 'test sin relación con el cambio|test solo fija texto'
+  - nombre: hallazgo del atacante sin confirmar
+    nivel: medio
+    atacante_no_confirmados: 1
+  - nombre: cambio mediano
+    nivel: medio
+    lineas_mayor_que: 150
+  - nombre: cambio grande
+    nivel: alto
+    lineas_mayor_que: 800
+  - nombre: muchos archivos
+    nivel: alto
+    archivos_mayor_que: 30
+  - nombre: consumidores fuera del PR
+    nivel: alto
+    consumidores_externos: true
+  - nombre: sin observabilidad
+    nivel: medio
+    sin_observabilidad: true

@@ -1,0 +1,9 @@
+[Unit]
+Description=Jerry 2.0: QA después del deploy (todo PR que llega a producción tiene su verificación con la cuenta de QA; interruptor state/qa-postdeploy-off)
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=900
+ExecStart=/usr/bin/python3 %h/pipeline/qa-postdeploy.py pasada
+StandardOutput=append:%h/pipeline/logs/qa-postdeploy.log
+StandardError=append:%h/pipeline/logs/qa-postdeploy.log

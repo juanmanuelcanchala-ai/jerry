@@ -1,0 +1,12 @@
+[Unit]
+Description=Jerry 2.0: pedidos al equipo, recordatorios, respuestas y avisos «cuando cambie» (equipo.py)
+[Service]
+Type=oneshot
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/equipo.py pasada
+# equipo.py ya escribe su registro en logs/equipo.log (log()); acá solo los errores
+StandardOutput=null
+StandardError=append:/home/hermes/pipeline/logs/equipo.log
+TimeoutStartSec=300

@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: verificación después del deploy cada 5 min
+[Timer]
+OnCalendar=*:04/5
+AccuracySec=30s
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Jerry 2.0: puente con el optimizador de jerry 5, cada 10 min
+
+[Timer]
+OnCalendar=*:00/10:40
+Persistent=false
+
+[Install]
+WantedBy=timers.target

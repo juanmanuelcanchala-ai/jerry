@@ -1,0 +1,13 @@
+[Unit]
+Description=Jerry 2.0: novedades del grupo NOVEDADES FUNNELCHAT (busca lo que salió a producción, borradores a Juan, publica lo aprobado)
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/novedades.py ciclo
+StandardOutput=append:/home/hermes/pipeline/logs/novedades.log
+StandardError=append:/home/hermes/pipeline/logs/novedades.log
+# un borrador o una publicación pueden esperar el turno de WhatsApp de la bandeja (hasta 15 min por envío)
+TimeoutStartSec=40min

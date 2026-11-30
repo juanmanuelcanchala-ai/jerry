@@ -1,0 +1,12 @@
+[Unit]
+Description=Jerry 2.0: lo que Alexa contesta en el grupo «Jerry <> Alexa» le llega a quien hizo el pedido (alexa.py)
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/alexa.py pasada
+StandardOutput=append:/home/hermes/pipeline/logs/alexa.log
+StandardError=append:/home/hermes/pipeline/logs/alexa.log
+TimeoutStartSec=300

@@ -1,0 +1,8 @@
+[Unit]
+Description=Jerry 2.0: reporte semanal por dominio (mide, arma y manda)
+[Service]
+Type=oneshot
+WorkingDirectory=%h/pipeline
+ExecStart=%h/.local/share/venv-contactos/bin/python -I %h/pipeline/reporte-semanal.py todo --log %h/pipeline/logs/reporte-semanal.log
+TimeoutStartSec=3600
+Nice=5

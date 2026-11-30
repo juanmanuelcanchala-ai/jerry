@@ -1,0 +1,26 @@
+[Unit]
+Description=Jerry 2.0: puente de hermes hacia la Torre de los VPS (empuja el estado y consulta órdenes)
+Documentation=file:%h/jerry-console/puente/README.md
+After=network-online.target
+Wants=network-online.target
+# Sin el archivo de secreto la unidad no arranca (y no entra en un bucle de reinicios).
+ConditionPathExists=%h/.hermes/torre-control.env
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/jerry-console/puente/puente.py
+Restart=always
+RestartSec=20
+# 78 = secreto inválido (permisos o le falta TORRE_URL/TORRE_KEY): reintentar no lo arregla.
+RestartPreventExitStatus=78
+# hermes va justo de CPU: el puente cede el paso y tiene tope.
+Nice=10
+CPUQuota=25%
+MemoryMax=300M
+TimeoutStopSec=120
+Environment=PYTHONUNBUFFERED=1
+# El puente escribe su propio log en ~/pipeline/logs/torre-puente.log (y lo rota a los 5 MB);
+# lo que salga por stdout o stderr (un error al arrancar) queda en el journal: journalctl --user -u jerry-puente
+
+[Install]
+WantedBy=default.target

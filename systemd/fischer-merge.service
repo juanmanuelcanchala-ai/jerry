@@ -1,0 +1,8 @@
+[Unit]
+Description=Fischer: merge y deploy automáticos (todo menos crítico)
+[Service]
+Type=oneshot
+Nice=5
+Environment=MERGE_DESDE=1792108800
+ExecStart=/usr/bin/python3 %h/pipeline/merge-auto.py
+TimeoutStartSec=7200

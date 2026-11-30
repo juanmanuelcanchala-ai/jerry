@@ -1,0 +1,10 @@
+[Unit]
+Description=Consola de Jerry 2.0: foto de estado cada minuto
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

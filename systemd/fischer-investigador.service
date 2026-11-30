@@ -1,0 +1,10 @@
+[Unit]
+Description=Fischer: Investigador de bugs (incidentes del Centinela -> bug report -> PO o Juan)
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=6000
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/pipeline/investigador.py
+StandardOutput=append:%h/pipeline/logs/investigador.log
+StandardError=append:%h/pipeline/logs/investigador.log

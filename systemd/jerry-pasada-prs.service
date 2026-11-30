@@ -1,0 +1,18 @@
+[Unit]
+Description=Jerry 2.0: pasada de los PRs listos de Jerry apenas quedan listos (mira cada 60 s; una pasada por app a la vez; sin horario ni topes)
+
+[Service]
+Type=simple
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/pasada-prs.py --vigilar
+StandardOutput=append:/home/hermes/pipeline/logs/pasada-prs.log
+StandardError=append:/home/hermes/pipeline/logs/pasada-prs.log
+Restart=always
+RestartSec=30
+# las pasadas corren en sus propias unidades (jerry-encargo-<id>): parar esto no las toca
+KillMode=mixed
+TimeoutStopSec=300
+
+[Install]
+WantedBy=default.target

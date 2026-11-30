@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Puerta de los VPS satélite al kanban del principal (28-oct). Va como command= en ~/.ssh/authorized_keys de hermes,
+una llave por satélite: command="/home/hermes/.local/bin/kanban-remoto jerry-4",restrict ssh-ed25519 ...
+Solo deja correr `hermes kanban ...`, leer el freno, mandar su foto de estado, llevarse respaldos y (23-nov) tomar y
+entregar encargos de novedades y (30-nov) los encargos de los talleres (talleres.py); cualquier otra cosa se rechaza."""
+import os, shlex, sys
+
+quien = sys.argv[1] if len(sys.argv) > 1 else "satelite"
+home = os.path.expanduser("~")
+try:
+    a = shlex.split(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+except ValueError:
+    sys.exit("comando ilegible")
+if a == ["freno"]:
+    st = os.path.join(home, "pipeline", "state")
+    print(" ".join(f for f in ("stop-all", "solo-pedidos", "no-push") if os.path.exists(os.path.join(st, f))))
+    sys.exit(0)
+if a == ["estado"]:
+    # Foto de estado para la consola (4-nov). El nombre del archivo lo fija la llave (quien), no el satélite.
+    import json, re
+    if not re.fullmatch(r"jerry-[0-9]{1,2}", quien):
+        sys.exit("satélite sin nombre válido")
+    crudo = sys.stdin.read(300_000)
+    try:
+        datos = json.loads(crudo)
+        assert isinstance(datos, dict)
+    except Exception:
+        sys.exit("estado ilegible")
+    datos["vps"], datos["recibido"] = quien, int(__import__("time").time())
+    d = os.path.join(home, "pipeline", "state", "flota")
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, f".{quien}.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(datos, f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(d, f"{quien}.json"))
+    sys.exit(0)
+if len(a) == 2 and a[0] == "respaldo" and a[1] in ("kanban", "fun-api", "estado"):
+    # 6-nov (B87): el satélite se lleva el último respaldo diario de hermes (~/respaldos/<tipo>/, lo hace respaldo.py):
+    # así la cola y el trabajo solo local de fun-api tienen copia fuera de esta máquina. Sale por stdout, sin nombre elegible.
+    d = os.path.join(home, "respaldos", a[1])
+    try:
+        ult = sorted(f for f in os.listdir(d) if f.startswith(a[1] + "-"))[-1]
+    except Exception:
+        sys.exit("sin respaldo")
+    sys.stderr.write(ult + "\n")
+    with open(os.path.join(d, ult), "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            sys.stdout.buffer.write(b)
+    sys.exit(0)
+if a[:1] in (["encargo"], ["bd-ro"]):
+    # 30-nov (talleres de encargos, ~/pipeline/talleres.py): el satélite toma, late y entrega encargos de código, y lee
+    # producción con bd-ro.py, que corre acá con sus reglas y su tope. El nombre del taller lo fija la llave (quien).
+    os.execv(sys.executable, [sys.executable, os.path.join(home, "pipeline", "talleres.py"), "remoto", quien, *a])
+if a[:1] == ["novedad"]:
+    # 23-nov (Juan: «que esto de novedades se haga en uno de los VPS satélites»): novedades.py deja cada encargo de
+    # novedad en ~/encargos-novedades/<id>/ (ENCARGO.md + estado.json con el satélite que lo corre). El satélite lo toma
+    # acá y devuelve el resultado: solo archivos de una lista fija, con tope de tamaño, dentro de la carpeta de ESE encargo.
+    import base64, fcntl, json, re, time
+    if not re.fullmatch(r"jerry-[0-9]{1,2}", quien):
+        sys.exit("satélite sin nombre válido")
+    base = os.path.join(home, "encargos-novedades")
+    ID_RE = r"[0-9]{4}-[0-9]{6}-novedad-[a-z0-9-]{1,40}(~[0-9]{1,3})?"
+    NOMBRE_RE = r"novedad\.json|novedad\.jpg|ENTREGA\.json|AVANCE\.md|capturas/[A-Za-z0-9._-]{1,60}\.(png|jpe?g|webp)"
+    os.makedirs(base, exist_ok=True)
+    lk = open(os.path.join(base, ".lock"), "a")
+    fcntl.flock(lk, fcntl.LOCK_EX)   # el mismo lock que novedades.py al encolar o devolver a hermes
+
+    def leer(d):
+        try:
+            with open(os.path.join(d, "estado.json")) as f:
+                return json.load(f)
+        except Exception:
+            return None
+
+    def escribir(d, st):
+        tmp = os.path.join(d, ".estado.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(d, "estado.json"))
+
+    if a == ["novedad", "tomar"]:   # el más viejo en cola para este satélite, o {}
+        for n in sorted(os.listdir(base)):
+            d = os.path.join(base, n)
+            if not re.fullmatch(ID_RE, n) or not os.path.isdir(d) or os.path.islink(d):
+                continue
+            st = leer(d)
+            if not st or st.get("estado") != "en_cola" or st.get("satelite") != quien:
+                continue
+            with open(os.path.join(d, "ENCARGO.md")) as f:
+                pedido = f.read()
+            st.update(estado="corriendo", tomado_at=int(time.time()), tomado_por=quien)
+            escribir(d, st)
+            print(json.dumps({"id": n, "titulo": st.get("titulo"), "pedido": pedido}, ensure_ascii=False))
+            sys.exit(0)
+        print("{}")
+        sys.exit(0)
+    if len(a) == 3 and a[1] == "entregar" and re.fullmatch(ID_RE, a[2]):
+        d = os.path.join(base, a[2])
+        st = leer(d) if os.path.isdir(d) and not os.path.islink(d) else None
+        if not st or st.get("tomado_por") != quien or st.get("estado") != "corriendo":
+            sys.exit("ese encargo no está corriendo en este satélite")
+        crudo = sys.stdin.buffer.read(60 * 1024 * 1024 + 1)
+        if len(crudo) > 60 * 1024 * 1024:
+            sys.exit("entrega muy grande")
+        try:
+            datos = json.loads(crudo)
+            assert isinstance(datos, dict) and isinstance(datos.get("archivos") or {}, dict)
+        except Exception:
+            sys.exit("entrega ilegible")
+        archivos = datos.get("archivos") or {}
+        if len(archivos) > 30:
+            sys.exit("demasiados archivos")
+        escritos = []
+        for nombre, b64 in archivos.items():
+            if not isinstance(nombre, str) or not re.fullmatch(NOMBRE_RE, nombre) or not isinstance(b64, str):
+                continue
+            try:
+                b = base64.b64decode(b64, validate=True)
+            except Exception:
+                continue
+            if len(b) > (6 * 1024 * 1024 if nombre.endswith((".png", ".jpg", ".jpeg", ".webp")) else 300_000):
+                continue
+            destino = os.path.join(d, nombre)
+            carpeta = os.path.dirname(destino)
+            if os.path.islink(carpeta):
+                continue
+            os.makedirs(carpeta, exist_ok=True)
+            with open(destino + ".tmp", "wb") as f:
+                f.write(b)
+            os.replace(destino + ".tmp", destino)
+            escritos.append(nombre)
+        fin = datos.get("estado") if datos.get("estado") in ("terminado", "devuelto") else "error"
+        st.update(estado=fin, terminado_at=int(time.time()), motivo=str(datos.get("motivo") or "")[:300], archivos=escritos)
+        escribir(d, st)
+        print("ok " + " ".join(escritos))
+        sys.exit(0)
+    sys.exit("verbo de novedad no permitido")
+# Solo los verbos que usa el runner de un satélite, y ningún flag que lea archivos del principal.
+VERBOS = {"list", "ls", "show", "claim", "comment", "complete", "block", "unblock", "reclaim", "heartbeat"}
+if a[:2] != ["hermes", "kanban"] or len(a) < 3 or a[2] not in VERBOS:
+    sys.exit("no permitido desde un satélite: " + " ".join(a[:3])[:80])
+if any(x.split("=", 1)[0] in ("--body-file", "--file", "--board", "--db") for x in a[3:]):
+    sys.exit("flag no permitido desde un satélite")
+os.environ["PATH"] = f"{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+os.environ["HERMES_PROFILE"] = f"kiro-runner-{quien}"
+os.execv(f"{home}/.local/bin/hermes", a)

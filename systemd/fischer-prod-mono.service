@@ -1,0 +1,9 @@
+[Unit]
+Description=Jerry 2.0: anota en produccion.jsonl los PRs del monorepo mergeados y desplegados por una persona (avisos prometidos)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/prod-mono.py
+StandardOutput=append:/home/hermes/pipeline/logs/prod-mono.log
+StandardError=append:/home/hermes/pipeline/logs/prod-mono.log
+TimeoutStartSec=300

@@ -1,0 +1,5 @@
+[Unit]
+Description=Fischer: conserje (procesos de tests colgados)
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/pipeline/conserje.sh

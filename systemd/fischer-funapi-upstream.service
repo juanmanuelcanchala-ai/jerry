@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: novedades de whatsmeow (open source) sin portar a fun-api
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=900
+ExecStart=/usr/bin/python3 %h/pipeline/funapi-upstream.py
+StandardOutput=append:%h/pipeline/logs/funapi-upstream.log
+StandardError=append:%h/pipeline/logs/funapi-upstream.log

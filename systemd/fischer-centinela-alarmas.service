@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: Centinela de alarmas de AWS (alarmas centinela-*, eventos de AWS y resumen diario)
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=55
+ExecStart=/usr/bin/python3 %h/pipeline/centinela-alarmas.py
+StandardOutput=append:%h/pipeline/logs/centinela-alarmas.log
+StandardError=append:%h/pipeline/logs/centinela-alarmas.log

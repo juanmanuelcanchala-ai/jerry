@@ -1,0 +1,8 @@
+[Unit]
+Description=Cada 2 min: QA después del deploy (qa-postdeploy.py pasada)
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=20s
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: clasifica por dificultad las issues abiertas (fáciles primero, 18-oct)
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/flock -n %h/pipeline/state/dificultad.lock /usr/bin/python3 %h/pipeline/clasificar-issues.py --max 80

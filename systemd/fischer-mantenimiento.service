@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: Mantenimiento (duplicación de código por repo, cada semana)
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=3600
+ExecStart=/usr/bin/python3 %h/pipeline/mantenimiento.py
+StandardOutput=append:%h/pipeline/logs/mantenimiento.log
+StandardError=append:%h/pipeline/logs/mantenimiento.log

@@ -1,0 +1,10 @@
+[Unit]
+Description=Cada minuto: encargos de código de hermes (taller-encargos)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

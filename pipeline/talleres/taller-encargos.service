@@ -1,0 +1,7 @@
+[Unit]
+Description=Jerry: toma encargos de código de hermes y los corre en este taller (30-nov)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/pipeline/taller-encargos.py tomar
+TimeoutStartSec=900

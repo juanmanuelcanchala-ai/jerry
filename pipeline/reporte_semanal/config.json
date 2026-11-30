@@ -1,0 +1,414 @@
+{
+ "_nota": "Reporte semanal por dominio (pedido de Juan, 23-nov). Por dominio, NUNCA por desarrollador. Lo lee reporte-semanal.py.",
+ "version_foto": 1,
+ "rutas": {
+  "estado": "~/pipeline/state/reporte-semanal",
+  "estado_envio": "~/pipeline/state/reporte-semanal.json",
+  "interruptor_off": "~/pipeline/state/reporte-semanal-off",
+  "interruptor_prueba": "~/pipeline/state/reporte-semanal-prueba",
+  "interruptor_correo_off": "~/pipeline/state/reporte-semanal-correo-off",
+  "clave_correo": "~/.hermes/secretos/GMAIL_JERRY_APP_PASSWORD",
+  "wa_grupos": "~/pipeline/state/wa-grupos.json",
+  "produccion": "~/pipeline/state/produccion.jsonl",
+  "vigia": "~/pipeline/state/vigia-prod-dias.json",
+  "log": "~/pipeline/logs/reporte-semanal.log",
+  "chromium": "~/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome",
+  "aws": "~/.local/bin/aws",
+  "scripts": "~/.hermes/scripts",
+  "encargo": "~/pipeline/encargo.py"
+ },
+ "grupo_nombre": "FUNNELCHAT - EQUIPO🎖️",
+ "grupo_modo": "equipo",
+ "correo": {
+  "_nota": "24-nov (Juan): «tiene que llegarle al correo de Francisco junto a Alejandro y Horacio», cada semana; «también me debe llegar a mí». No depende del modo prueba del WhatsApp.",
+  "de": "jerry@funnelchat.com",
+  "para": [
+   "persona.francisco@funnelchat.com",
+   "persona.alejandro@funnelchat.com",
+   "persona.horacio@funnelchat.com",
+   "persona.juan@funnelchat.com"
+  ],
+  "smtp": [
+   "smtp.gmail.com",
+   465,
+   60
+  ]
+ },
+ "pdf_max_bytes": 5000000,
+ "medicion": {
+  "corte_horas_despues_del_lunes": 5.5,
+  "_corte": "El corte de cada semana es el lunes siguiente a las 05:30 Bogotá (10:30 UTC), cuando corre medir: lo insertado después con fecha vieja no entra (se corta por id).",
+  "tramo_ids": 250000,
+  "pausa_tramo_s": 1.0,
+  "acu_max": 64,
+  "acu_espera_s": 600,
+  "acu_reintentos": 3,
+  "intentos_fuente": 3,
+  "esperas_reintento_s": [
+   120,
+   480
+  ],
+  "tope_ms": 90000
+ },
+ "internas": {
+  "ids_fijos": [
+   4,
+   8,
+   9,
+   12,
+   86,
+   7702
+  ],
+  "regex_correo": "@funnelchat[.](com|app)$",
+  "plan": "Funnelchat Soporte",
+  "_regla": "internal_user=1, correo @funnelchat.(com|app), plan «Funnelchat Soporte» o ids fijos, más sus subcuentas (owner_id). Una sola lista para todos los dominios."
+ },
+ "dominios": [
+  {
+   "clave": "ia",
+   "nombre": "Cobros por IA",
+   "color": "#70e4f9"
+  },
+  {
+   "clave": "mensajes",
+   "nombre": "Mensajes",
+   "color": "#75d31f"
+  },
+  {
+   "clave": "api",
+   "nombre": "Nueva API",
+   "color": "#ffd166"
+  },
+  {
+   "clave": "pagos",
+   "nombre": "Pagos",
+   "color": "#7d97ff"
+  },
+  {
+   "clave": "nova",
+   "nombre": "Nova",
+   "color": "#8b7cf6"
+  },
+  {
+   "clave": "comunidades",
+   "nombre": "Comunidades",
+   "color": "#fd9aed"
+  },
+  {
+   "clave": "infra",
+   "nombre": "Infraestructura",
+   "color": "#ffa94d"
+  }
+ ],
+ "issues": {
+  "repo": "Funnelchat20/Funnelchat",
+  "repos_archivados": [
+   "accounts",
+   "conversations",
+   "communities",
+   "stats",
+   "super-agents",
+   "nova",
+   "webhook-service",
+   "wapi-go",
+   "frontend-library",
+   "platform-gate",
+   "wapi-gateway"
+  ],
+  "corte_monorepo": "2026-11-17",
+  "labels_criticas": [
+   "criticidad:critico"
+  ],
+  "labels_altas": [
+   "criticidad:alto",
+   "alta prioridad"
+  ],
+  "app_a_dominio": {
+   "super-agents": "ia",
+   "conversations": "mensajes",
+   "wapi-go": "mensajes",
+   "wapi-gateway": "mensajes",
+   "platform-gate": "api",
+   "webhook-service": "api",
+   "accounts": "pagos",
+   "backoffice": "pagos",
+   "nova": "nova",
+   "communities": "comunidades",
+   "stats": "otros",
+   "whalinks": "otros",
+   "frontend-library": "otros",
+   "mobile": "otros",
+   "funnelchat-mobile": "otros"
+  },
+  "palabras_ia": [
+   "crédito",
+   "créditos",
+   "credito",
+   "creditos",
+   "byok",
+   "llave propia",
+   "ai_quota",
+   "ai quota",
+   "billetera de ia",
+   "chatai",
+   "chat ai"
+  ],
+  "palabras_api": [
+   "api key",
+   "api keys",
+   "api-key",
+   "apikey",
+   "api/v1",
+   "/api/v1",
+   "platform-gate",
+   "api-edge",
+   "api pública",
+   "api publica",
+   "webhook-service",
+   "webhooks de la plataforma"
+  ],
+  "prioridad": [
+   "ia",
+   "api"
+  ]
+ },
+ "prs_app_a_dominio": {
+  "super-agents": "ia",
+  "conversations": "mensajes",
+  "wapi-go": "mensajes",
+  "wapi": "mensajes",
+  "wapi-gateway": "mensajes",
+  "platform-gate": "api",
+  "webhook-service": "api",
+  "api-edge": "api",
+  "accounts": "pagos",
+  "backoffice": "pagos",
+  "nova": "nova",
+  "communities": "comunidades",
+  "stats": "otros",
+  "whalinks": "otros",
+  "wha-link": "otros",
+  "mobile": "otros",
+  "funnelchat-mobile": "otros",
+  "frontend-library": "otros"
+ },
+ "vigia_a_dominio": {
+  "pagos": [
+   "accounts",
+   "accounts-api",
+   "login",
+   "dashboard",
+   "backoffice"
+  ],
+  "mensajes": [
+   "conversations",
+   "conversations-api",
+   "chat",
+   "wapi (webhooks de WhatsApp)",
+   "flows-api"
+  ],
+  "ia": [
+   "aiagents",
+   "agent-chat",
+   "super-agents (ai-agent-api)"
+  ],
+  "nova": [
+   "nova (assistant)",
+   "nova-mcp"
+  ],
+  "comunidades": [
+   "communities",
+   "communities-api"
+  ],
+  "otros": [
+   "stats"
+  ]
+ },
+ "api": {
+  "rutas_envio": [
+   [
+    "POST",
+    "api/v1/message/send-message"
+   ],
+   [
+    "POST",
+    "api/v1/contacts/{contact}/message"
+   ],
+   [
+    "POST",
+    "api/v1/devices/{device}/templates/{template_id}/send-template"
+   ],
+   [
+    "POST",
+    "api/v1/groups/{group}/messages"
+   ],
+   [
+    "POST",
+    "api/v1/broadcasts"
+   ]
+  ],
+  "keymap": "datos/keymap-23nov.json",
+  "communities_pc": "datos/communities-api-pc-23nov.json",
+  "communities_latencia_pc": "datos/communities-latencia-pc-23nov.json"
+ },
+ "ia": {
+  "corte_litellm": "2026-11-12 03:00:00",
+  "lista_litellm": {
+   "gemini/gemini-3.1-flash-lite": [
+    2.5e-07,
+    2.5e-08,
+    1.5e-06
+   ],
+   "gemini/gemini-3.5-flash": [
+    1.5e-06,
+    1.5e-07,
+    9e-06
+   ],
+   "gemini/gemini-3.1-pro-preview": [
+    2e-06,
+    2e-07,
+    1.2e-05
+   ]
+  },
+  "precio_credito_paquete": {
+   "small": 0.025,
+   "medium": 0.022,
+   "large": 0.0198
+  },
+  "precio_chat": {
+   "whisper-1_por_s": 0.0001,
+   "gpt-5-nano": [
+    5e-08,
+    4e-07
+   ],
+   "gpt-4o-mini": [
+    1.5e-07,
+    6e-07
+   ]
+  },
+  "nova_usd_por_credito": 0.02
+ },
+ "aws": {
+  "kiro": "Kiro"
+ },
+ "alarmas": {
+  "prefijo": "centinela-",
+  "ruido_parte": 0.8
+ },
+ "festivos": [
+  "2026-01-01",
+  "2026-01-12",
+  "2026-03-23",
+  "2026-04-02",
+  "2026-04-03",
+  "2026-05-01",
+  "2026-05-18",
+  "2026-06-08",
+  "2026-06-15",
+  "2026-06-29",
+  "2026-07-20",
+  "2026-08-07",
+  "2026-08-17",
+  "2026-10-12",
+  "2026-11-02",
+  "2026-11-16",
+  "2026-12-08",
+  "2026-12-25",
+  "2027-01-01",
+  "2027-01-11",
+  "2027-03-22",
+  "2027-03-25",
+  "2027-03-26",
+  "2027-05-01",
+  "2027-05-10",
+  "2027-05-31",
+  "2027-06-07",
+  "2027-07-05",
+  "2027-07-20",
+  "2027-08-07",
+  "2027-08-16",
+  "2027-10-18",
+  "2027-11-01",
+  "2027-11-15",
+  "2027-12-08",
+  "2027-12-25"
+ ],
+ "umbral_gris_pct": 3.0,
+ "sentidos": {
+  "ia.costo_plataforma_usd": "menos",
+  "ia.respuestas": "mas",
+  "ia.usd_por_respuesta": "menos",
+  "ia.cuentas_con_ia": "mas",
+  "ia.contactos": "mas",
+  "ia.pct_byok": "neutra",
+  "ia.creditos_consumidos": "mas",
+  "ia.paquetes_usd": "mas",
+  "ia.chat_ia_usd": "menos",
+  "ia.costo_total_medido_usd": "menos",
+  "mensajes.total": "mas",
+  "mensajes.recibidos": "mas",
+  "mensajes.enviados": "mas",
+  "mensajes.cuentas_activas": "mas",
+  "mensajes.env_auto": "mas",
+  "mensajes.env_difusion": "mas",
+  "mensajes.env_chat": "mas",
+  "mensajes.env_ia": "mas",
+  "mensajes.env_sinorigen": "neutra",
+  "mensajes.env_meta": "mas",
+  "mensajes.env_qr": "mas",
+  "mensajes.rec_meta": "mas",
+  "mensajes.rec_qr": "mas",
+  "api.llamadas": "mas",
+  "api.cuentas": "mas",
+  "api.keys_con_llamadas": "mas",
+  "api.keys_creadas": "mas",
+  "api.beta_cuentas": "mas",
+  "api.envios_ok": "mas",
+  "api.err_4xx": "menos",
+  "api.err_5xx": "menos",
+  "api.err_429": "menos",
+  "api.p95_ms": "menos",
+  "api.webhooks_entregas": "mas",
+  "api.webhooks_ok_pct": "mas",
+  "api.msgs_api": "mas",
+  "api.endpoints": "neutra",
+  "api.webhooks_cuentas": "mas",
+  "pagos.cobros": "mas",
+  "pagos.usd_lista": "mas",
+  "pagos.mrr_usd": "mas",
+  "pagos.altas": "mas",
+  "pagos.bajas_confirmadas": "menos",
+  "pagos.pedidos_baja": "menos",
+  "pagos.cuentas_fallidas": "menos",
+  "pagos.upgrades": "mas",
+  "pagos.cuentas_pagas": "mas",
+  "pagos.pedidos_tope": "neutra",
+  "nova.turnos": "mas",
+  "nova.cuentas": "mas",
+  "nova.creditos": "mas",
+  "nova.prs": "neutra",
+  "nova.costo_usd": "menos",
+  "nova.costo_por_turno": "menos",
+  "nova.conversaciones": "mas",
+  "nova.cuentas_uso": "mas",
+  "nova.pct_exitosas": "mas",
+  "nova.errores": "menos",
+  "nova.promesas_falsas": "menos",
+  "nova.soporte": "neutra",
+  "nova.p50_s": "menos",
+  "nova.p95_s": "menos",
+  "nova.pct_utiles": "mas",
+  "nova.valoraciones": "neutra",
+  "comunidades.api_llamadas": "mas",
+  "comunidades.disponibilidad": "mas",
+  "infra.aws_usd": "menos",
+  "infra.aws_sin_kiro_usd": "menos",
+  "infra.disponibilidad": "mas",
+  "infra.minutos_caidos": "menos",
+  "infra.alarmas_p1": "menos",
+  "infra.alarmas_p2": "menos",
+  "infra.hallazgos": "menos",
+  "issues.pendientes": "menos",
+  "prs.n": "neutra"
+ }
+}

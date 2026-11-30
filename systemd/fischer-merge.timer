@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: merge automático cada 5 min
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+[Install]
+WantedBy=timers.target

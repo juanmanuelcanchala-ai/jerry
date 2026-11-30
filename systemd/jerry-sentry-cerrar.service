@@ -1,0 +1,13 @@
+[Unit]
+Description=Jerry 2.0 Centinela: resuelve en Sentry los errores con el arreglo en producción y 72 h sin eventos (solo con el token de escritura; interruptor state/sentry-cerrar-off)
+ConditionPathExists=%h/.hermes/secretos/SENTRY_WRITE_TOKEN
+ConditionPathExists=!%h/pipeline/state/sentry-cerrar-off
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=900
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/pipeline/sentry-cerrar.py
+StandardOutput=append:%h/pipeline/logs/sentry-cerrar.log
+StandardError=append:%h/pipeline/logs/sentry-cerrar.log

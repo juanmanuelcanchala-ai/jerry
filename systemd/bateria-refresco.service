@@ -1,0 +1,18 @@
+# Refresca los snapshots bat-<app>-AAMMDD de la batería de tests en Instabox (bateria-instabox.py).
+# 27-nov: instalada y habilitada (unidad de usuario de hermes). Cómo se instaló:
+#   cp bateria-refresco.service bateria-refresco.timer ~/.config/systemd/user/
+#   (código en ~/pipeline/bateria; estado en ~/pipeline/state/bateria)
+#   systemctl --user daemon-reload && systemctl --user enable --now bateria-refresco.timer
+# A mano: systemctl --user start bateria-refresco.service ; journalctl --user -u bateria-refresco
+[Unit]
+Description=Batería en Instabox: snapshots bat-<app>-AAMMDD desde origin/main
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/pipeline/bateria
+ExecStart=/usr/bin/python3 %h/pipeline/bateria/refrescar-snapshots-instabox.py accounts conversations
+# Una app tarda ~15-20 min (suite de main ~8 min y guardar el snapshot ~7 min); el tope cubre las dos.
+TimeoutStartSec=2h
+Nice=10

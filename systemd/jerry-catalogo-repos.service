@@ -1,0 +1,10 @@
+[Unit]
+Description=Jerry: catálogo de repos (Funnelchat20, FunnelchatMarketing, funnelchat-backups) y copias de solo lectura
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/catalogo-repos.py
+StandardOutput=append:/home/hermes/pipeline/logs/catalogo-repos.log
+StandardError=append:/home/hermes/pipeline/logs/catalogo-repos.log
+TimeoutStartSec=1800
+Nice=10

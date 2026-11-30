@@ -1,0 +1,7 @@
+[Unit]
+Description=Cada 2 min: rollback automático del Centinela (centinela-rollback.py)
+[Timer]
+OnCalendar=*:0/2:30
+AccuracySec=10s
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Fischer: respaldo diario de la cola, fun-api y el estado del pipeline
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/bin/python3 %h/pipeline/respaldo.py
+StandardOutput=append:%h/pipeline/logs/respaldo.log
+StandardError=append:%h/pipeline/logs/respaldo.log
+TimeoutStartSec=3600

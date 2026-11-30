@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: aprobador de specs cada 5 min
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Cada minuto: pedidos de Jerry al equipo y avisos «cuando cambie»
+[Timer]
+OnBootSec=120
+OnUnitActiveSec=60
+AccuracySec=5
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Hermes kiro-runner (modo Kiro cuando el cupo de Claude esta bajo)
+After=network-online.target hermes-gateway.service
+
+[Service]
+OOMPolicy=continue
+OOMScoreAdjust=-200
+ExecStart=/usr/bin/python3 /home/hermes/.hermes/scripts/kiro-runner.py
+Restart=always
+RestartSec=30
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

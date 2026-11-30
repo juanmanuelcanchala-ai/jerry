@@ -1,0 +1,12 @@
+[Unit]
+Description=Jerry 2.0: tablero de requerimientos de las reuniones (ingesta, estados desde GitHub, specs de antes)
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/requerimientos.py
+StandardOutput=append:/home/hermes/pipeline/logs/requerimientos.log
+StandardError=append:/home/hermes/pipeline/logs/requerimientos.log
+TimeoutStartSec=600

@@ -1,0 +1,8 @@
+[Unit]
+Description=Consola de Jerry 2.0: foto de estado del VPS (solo lectura)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/jerry-console/agente/estado-flota.py
+TimeoutStartSec=90
+Nice=10

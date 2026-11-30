@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: Salud de mensajería cada 30 min (los rollups de insights cierran cada hora)
+[Timer]
+OnCalendar=*:20/30
+AccuracySec=30s
+[Install]
+WantedBy=timers.target

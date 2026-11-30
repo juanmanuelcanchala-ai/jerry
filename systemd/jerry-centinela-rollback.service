@@ -1,0 +1,12 @@
+[Unit]
+Description=Jerry 2.0 Centinela: rollback automático de producción según ~/pipeline/rollback-policy.yml (interruptores state/centinela-rollback-off y state/rollback-auto-off)
+ConditionPathExists=!%h/pipeline/state/centinela-rollback-off
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=600
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/pipeline/centinela-rollback.py
+StandardOutput=append:%h/pipeline/logs/centinela-rollback.log
+StandardError=append:%h/pipeline/logs/centinela-rollback.log

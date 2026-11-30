@@ -1,0 +1,8 @@
+[Unit]
+Description=Reporta el uso de las cuentas de Claude de hermes a claude-reservas (18-nov)
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/hermes/.local/bin/claude-tarea uso
+TimeoutStartSec=2min

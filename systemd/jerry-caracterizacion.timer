@@ -1,0 +1,7 @@
+[Unit]
+Description=Jerry: Caracterización de lunes a viernes a las 11:30 UTC (6:30 en Colombia; el PR sale en la mañana)
+[Timer]
+OnCalendar=Mon..Fri *-*-* 11:30:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

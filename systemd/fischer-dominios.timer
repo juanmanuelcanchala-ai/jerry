@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: subdominios colgados cada 6 h
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: Mantenimiento los lunes a las 11:00 UTC (6:00 en Colombia)
+[Timer]
+OnCalendar=Mon *-*-* 11:00:00
+Persistent=true
+[Install]
+WantedBy=timers.target

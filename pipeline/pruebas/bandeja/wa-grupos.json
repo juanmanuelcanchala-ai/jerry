@@ -1,0 +1,51 @@
+{
+ "_nota": "17-nov: grupos de WhatsApp que lee la bandeja de Jerry (dm_bandeja.py, paso «grupos»). Va en ~/pipeline/state/wa-grupos.json. modo «reportes»: se atiende todo error, sugerencia o pregunta para Jerry; modo «equipo» (17-nov, contexto; reemplaza a «menciones» en el grupo del equipo): Jerry actúa si lo nombran (por nombre o @; citar un mensaje suyo no cuenta), si alguien reporta un error o algo caído, o si pregunta algo que la ficha contesta; nada social; como mucho 4 mensajes suyos por día ahí salvo que lo nombren, 2 por hora aunque lo nombren, de 7 a 19 h de Colombia, y nunca «se lo pasé a Juan» (Juan está ahí: solo el DM); modo «contexto»: solo se lee (memoria), nunca se clasifica ni se le escribe; modo «menciones»: solo lo que nombra a Jerry. \"apagado\": true saca un grupo sin borrarlo. Apagar todo: touch ~/pipeline/state/wa-grupos-off (solo los avisos de producción: wa-avisos-prod-off; solo las reuniones: wa-reuniones-off).",
+ "_nota_memoria": "17-nov (contexto): \"memoria\": true = resumen corto por grupo y uno común de la comunidad (state/wa-grupos-estado.json, «memoria» y «memoria_comunidad») que arma Sonnet con poco esfuerzo cada 25 mensajes nuevos de gente con ficha o 24 h (al menos 1 h entre dos del mismo grupo, 12 por día), siempre de nuevo con los mensajes de los últimos 7 días (anuncios: 30) de gente con ficha en personas.json; la común solo la escriben el grupo del equipo y el de anuncios. Entra al clasificador como dato. false = sin memoria (el clasificador igual ve la conversación).",
+ "memoria": true,
+ "grupos": {
+  "120363000000000307@g.us": {
+   "nombre": "Chat Funnelchat (temporal)",
+   "modo": "reportes"
+  },
+  "120363000000000306@g.us": {
+   "nombre": "FUNNELCHAT - EQUIPO🎖️",
+   "modo": "equipo"
+  },
+  "120363000000000308@g.us": {
+   "nombre": "Funnelchat Team",
+   "modo": "contexto"
+  }
+ },
+ "_nota_destinos": "Lista blanca de repos para las issues (el modelo propone la clave; el código la valida). Sin \"destinos\", la de dm_bandeja.py (WG_DESTINOS), que es esta misma. wapi, wapi-go, wapi-gateway y fun-api nunca valen aunque se pongan acá: van a Juan. Los del monorepo llevan el título «[<app>]» y la label app:<app> si existe.",
+ "destinos": {
+  "funnelchat-mobile": {
+   "repo": "Funnelchat20/funnelchat-mobile",
+   "que": "la app móvil de FunnelChat (Android/iOS): todo lo que pasa en el teléfono"
+  },
+  "conversations": {
+   "repo": "Funnelchat20/Funnelchat",
+   "app": "conversations",
+   "que": "el chat web: bandeja de conversaciones, mensajes, contactos, etiquetas, notas, no leídos"
+  },
+  "accounts": {
+   "repo": "Funnelchat20/Funnelchat",
+   "app": "accounts",
+   "que": "cuentas y panel web: registro, login, usuarios, planes, pagos, conexión de números, backoffice"
+  },
+  "communities": {
+   "repo": "Funnelchat20/Funnelchat",
+   "app": "communities",
+   "que": "comunidades y grupos de WhatsApp, envíos a grupos"
+  },
+  "nova": {
+   "repo": "Funnelchat20/Funnelchat",
+   "app": "nova",
+   "que": "Nova, la asistente de IA"
+  },
+  "super-agents": {
+   "repo": "Funnelchat20/Funnelchat",
+   "app": "super-agents",
+   "que": "los agentes de IA (super agentes) que atienden clientes"
+  }
+ }
+}

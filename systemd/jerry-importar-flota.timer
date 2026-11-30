@@ -1,0 +1,10 @@
+[Unit]
+Description=Cada 5 min: importar-flota (entregas de la flota aprobadas en Torre)
+
+[Timer]
+OnBootSec=7min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

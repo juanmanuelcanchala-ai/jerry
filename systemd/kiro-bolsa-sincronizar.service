@@ -1,0 +1,7 @@
+[Unit]
+Description=Bolsa de Kiro: trae las sesiones nuevas o cambiadas desde vps4
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kiro-bolsa sincronizar
+TimeoutStartSec=300

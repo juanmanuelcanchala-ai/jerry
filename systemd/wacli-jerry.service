@@ -1,0 +1,16 @@
+[Unit]
+Description=Jerry 2.0: WhatsApp del equipo (wacli/whatsmeow, número de Jerry) conectado y sincronizando
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/wacli --store %h/.local/state/wacli-jerry sync --follow --presence-mode quiet --max-db-size 1GB --refresh-contacts --max-reconnect 0 --stale-threshold 90s
+Restart=always
+RestartSec=30
+Nice=10
+MemoryMax=400M
+CPUQuota=20%
+
+[Install]
+WantedBy=default.target

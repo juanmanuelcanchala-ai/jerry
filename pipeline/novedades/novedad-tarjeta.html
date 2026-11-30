@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tarjeta de novedad</title>
+    <!--
+  Tarjeta de novedad de Jerry 2.0 (18-nov), copia del diseño de Ana para el grupo «NOVEDADES FUNNELCHAT»: 1600x880,
+  fondo gris cálido, módulo en morado y mayúsculas + chip verde, título grande, caja lavanda «Dónde está: …», de 1 a 3
+  capturas en marcos blancos redondeados con un recuadro rojo opcional y, debajo de cada una, un círculo morado numerado
+  con el paso. La llena tarjeta.js con novedad.json (window.pintar(datos)); nada de red: la fuente Inter va en fuentes/.
+-->
+    <style>
+      @font-face {
+        font-family: "InterNov";
+        font-style: normal;
+        font-weight: 100 900;
+        src: url("fuentes/inter-latin-wght-normal.woff2") format("woff2");
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+          U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+          U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: "InterNov";
+        font-style: normal;
+        font-weight: 100 900;
+        src: url("fuentes/inter-latin-ext-wght-normal.woff2") format("woff2");
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+          U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+          U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+      }
+      :root {
+        --fondo: #f4f5ef;
+        --morado: #5247d4;
+        --morado-oscuro: #463aa6;
+        --lavanda: #e8e6fb;
+        --chip: #e1f3e7;
+        --chip-texto: #2a6b42;
+        --tinta: #16181d;
+        --borde: #dadbd5;
+        --rojo: #d3221d;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1600px;
+        height: 880px;
+        overflow: hidden;
+        background: var(--fondo);
+      }
+      body {
+        font-family: "InterNov", "DejaVu Sans", sans-serif;
+        color: var(--tinta);
+        -webkit-font-smoothing: antialiased;
+        font-feature-settings: "cv11" 0;
+      }
+      .tarjeta {
+        width: 1600px;
+        height: 880px;
+        padding: 37px 41px 41px 42px;
+        display: flex;
+        flex-direction: column;
+      }
+      .cabeza {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        height: 37px;
+        flex: none;
+      }
+      .modulo {
+        font-size: 21.3px;
+        font-weight: 600;
+        letter-spacing: 0;
+        text-transform: uppercase;
+        color: var(--morado);
+        padding-left: 1px;
+        white-space: nowrap;
+      }
+      .chip {
+        height: 37px;
+        padding: 0 15px;
+        border-radius: 999px;
+        background: var(--chip);
+        color: var(--chip-texto);
+        font-size: 21.2px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        white-space: nowrap;
+      }
+      h1 {
+        margin: 20px 0 0 0;
+        font-size: 51px;
+        font-weight: 700;
+        line-height: 1.16;
+        letter-spacing: -0.012em;
+        white-space: nowrap;
+        flex: none;
+      }
+      h1.dos-lineas {
+        white-space: normal;
+      }
+      .donde {
+        align-self: flex-start;
+        max-width: 100%;
+        margin-top: 21px;
+        height: 46px;
+        padding: 0 20px 0 19px;
+        border-radius: 8px;
+        background: var(--lavanda);
+        color: var(--morado-oscuro);
+        font-size: 26.6px;
+        font-weight: 620;
+        letter-spacing: 0;
+        display: flex;
+        align-items: center;
+        white-space: nowrap;
+        overflow: hidden;
+        flex: none;
+      }
+      .pasos {
+        flex: 1;
+        min-height: 0;
+        margin-top: 34px;
+        display: grid;
+        grid-template-rows: minmax(0, 1fr) auto;
+        grid-auto-flow: column;
+        column-gap: 39px;
+        row-gap: 14px;
+      }
+      .zona {
+        min-height: 0;
+        min-width: 0;
+        position: relative;
+      }
+      .marco {
+        position: absolute;
+        left: -1px;
+        top: 0;
+        border: 2px solid var(--borde);
+        border-radius: 14px;
+        background: #fff;
+        overflow: hidden;
+        box-shadow: 0 1px 2px rgba(30, 32, 20, 0.05);
+      }
+      .marco img {
+        display: block;
+      }
+      .recuadro {
+        position: absolute;
+        border: 3px solid var(--rojo);
+        border-radius: 2px;
+        pointer-events: none;
+      }
+      .leyenda {
+        display: flex;
+        align-items: flex-start;
+        gap: 11px;
+        min-width: 0;
+      }
+      .num {
+        flex: none;
+        width: 36px;
+        height: 36px;
+        margin-left: 1px;
+        border-radius: 50%;
+        background: var(--morado);
+        color: #fff;
+        font-size: 21px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .leyenda p {
+        margin: 2px 0 0 0;
+        font-size: 25.2px;
+        font-weight: 600;
+        line-height: 1.25;
+        letter-spacing: -0.006em;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="tarjeta" id="tarjeta">
+      <div class="cabeza">
+        <span class="modulo" id="modulo"></span
+        ><span class="chip" id="chip"></span>
+      </div>
+      <h1 id="titulo"></h1>
+      <div class="donde" id="donde"></div>
+      <div class="pasos" id="pasos"></div>
+    </div>
+    <script>
+      // window.pintar(datos) arma la tarjeta y devuelve {avisos: [...]}: lo que no entró bien (para que el agente lo corrija).
+      // datos: {modulo, chip, titulo, donde, pasos: [{src (data URL), texto, recuadro: [x, y, w, h] en píxeles de la imagen}]}
+      window.pintar = async function (d) {
+        const avisos = [];
+        const $ = (id) => document.getElementById(id);
+        $("modulo").textContent = (d.modulo || "").trim();
+        const chip = (d.chip || "").trim();
+        if (chip) $("chip").textContent = chip;
+        else $("chip").remove();
+        $("titulo").textContent = (d.titulo || "").trim();
+        const donde = (d.donde || "")
+          .trim()
+          .replace(/^d[oó]nde est[aá]\s*:?\s*/i, "");
+        $("donde").textContent = "Dónde está: " + donde;
+        if (!donde) $("donde").remove();
+
+        const pasos = $("pasos");
+        const lista = (d.pasos || []).slice(0, 3);
+        pasos.style.gridTemplateColumns = `repeat(${Math.max(1, lista.length)}, minmax(0, 1fr))`;
+        const imgs = [];
+        lista.forEach((p, i) => {
+          const zona = document.createElement("div");
+          zona.className = "zona";
+          const marco = document.createElement("div");
+          marco.className = "marco";
+          const img = document.createElement("img");
+          img.src = p.src;
+          marco.appendChild(img);
+          zona.appendChild(marco);
+          const ley = document.createElement("div");
+          ley.className = "leyenda";
+          const num = document.createElement("span");
+          num.className = "num";
+          num.textContent = String(i + 1);
+          const txt = document.createElement("p");
+          txt.textContent = (p.texto || "").trim();
+          ley.append(num, txt);
+          if (lista.length === 1 && !txt.textContent) num.remove();
+          pasos.append(zona, ley);
+          imgs.push({ img, marco, zona, p, txt });
+        });
+        await document.fonts.ready;
+        await Promise.all(
+          imgs.map(({ img }) => img.decode().catch(() => null)),
+        );
+
+        // el título: una línea a 51 px; si no entra, más chico (hasta 40 px) y, si igual no entra, dos líneas
+        const h1 = $("titulo");
+        let fs = 51;
+        while (h1.scrollWidth > h1.clientWidth + 1 && fs > 40) {
+          fs -= 1;
+          h1.style.fontSize = fs + "px";
+        }
+        if (h1.scrollWidth > h1.clientWidth + 1) {
+          h1.classList.add("dos-lineas");
+          if (h1.getBoundingClientRect().height > fs * 1.16 * 2 + 4)
+            avisos.push("el título no entra ni en dos líneas: acórtalo");
+          else
+            avisos.push("el título va en dos líneas (mejor acortarlo a una)");
+        }
+        const dn = document.getElementById("donde");
+        if (dn) {
+          let f2 = 26.6;
+          while (dn.scrollWidth > dn.clientWidth + 1 && f2 > 19) {
+            f2 -= 1;
+            dn.style.fontSize = f2 + "px";
+          }
+          if (dn.scrollWidth > dn.clientWidth + 1)
+            avisos.push("«Dónde está» no entra en una línea: acórtalo");
+        }
+        // los pasos: dos líneas a 25,2 px; si no entra, más chico (hasta 22 px)
+        for (const { txt } of imgs) {
+          let f3 = 25.2;
+          const alto = () => txt.getBoundingClientRect().height;
+          while (alto() > f3 * 1.25 * 2 + 4 && f3 > 22) {
+            f3 -= 0.5;
+            txt.style.fontSize = f3 + "px";
+          }
+          if (alto() > f3 * 1.25 * 2 + 4)
+            avisos.push(
+              `el texto del paso «${txt.textContent.slice(0, 40)}…» pasa de dos líneas: acórtalo`,
+            );
+        }
+        // cada captura entra entera en su zona (ancho de la columna y alto que queda), arriba a la izquierda, sin agrandarla
+        // más de 1,6 veces (se vería borrosa)
+        for (const { img, marco, zona, p } of imgs) {
+          const W = zona.clientWidth + 2,
+            H = zona.clientHeight; // el marco va 1 px a la izquierda (como en la de Ana)
+          const nw = img.naturalWidth || 1,
+            nh = img.naturalHeight || 1;
+          if (!img.naturalWidth) avisos.push("no pude cargar una imagen");
+          const s = Math.min((W - 4) / nw, (H - 4) / nh, 1.6);
+          const w = Math.round(nw * s),
+            h = Math.round(nh * s);
+          img.style.width = w + "px";
+          img.style.height = h + "px";
+          if (s < 0.35)
+            avisos.push(
+              "una captura quedó muy reducida (menos de 35 %): recórtala a lo importante",
+            );
+          if (s > 1.2)
+            avisos.push(
+              "una captura es chica y se agrandó: mejor una de más resolución",
+            );
+          if (h < H * 0.45 && w < W * 0.6)
+            avisos.push(
+              "una captura ocupa poco espacio: recórtala más ajustada o usa una más grande",
+            );
+          const r = p.recuadro;
+          if (
+            Array.isArray(r) &&
+            r.length === 4 &&
+            r.every((x) => typeof x === "number" && isFinite(x))
+          ) {
+            const [x, y, rw, rh] = r;
+            if (
+              x < 0 ||
+              y < 0 ||
+              rw <= 0 ||
+              rh <= 0 ||
+              x + rw > nw + 2 ||
+              y + rh > nh + 2
+            )
+              avisos.push("un recuadro cae fuera de su imagen");
+            const b = document.createElement("div");
+            b.className = "recuadro";
+            b.style.left = Math.max(0, Math.round(x * s) - 1) + "px";
+            b.style.top = Math.max(0, Math.round(y * s) - 1) + "px";
+            b.style.width = Math.min(w, Math.round(rw * s) + 2) + "px";
+            b.style.height = Math.min(h, Math.round(rh * s) + 2) + "px";
+            marco.appendChild(b);
+          }
+        }
+        if (!lista.length) avisos.push("la novedad no tiene capturas");
+        return { avisos };
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: subdominios colgados (DNS que apunta a servidores ajenos)
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=600
+ExecStart=/usr/bin/python3 %h/pipeline/dominios.py
+StandardOutput=append:%h/pipeline/logs/dominios.log
+StandardError=append:%h/pipeline/logs/dominios.log

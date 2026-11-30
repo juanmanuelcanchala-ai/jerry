@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+// hermes-reserva — el agente Hermes (hermes-gateway, el bot de Discord) usa una cuenta de Claude de la reserva
+// (API claude-reservas, la misma de claude-tarea) en vez de un login fijo.
+//
+// 21-nov, Juan: «pasa la sesión de hermes a que se haga con la reserva». La sesión de ~/.claude que usaba Hermes
+// estaba vencida desde el 17-nov («No Anthropic credentials found»).
+//
+// Cómo funciona (servicio aparte, el gateway no se reinicia para cambiar de cuenta):
+//   - toma una reserva con token (/api/tomar con con_token, /api/credencial) y deja el token en
+//     ~/.hermes/claude-reserva/.credentials.json (0600, formato de Claude Code, sin refreshToken). El gateway tiene
+//     CLAUDE_CONFIG_DIR apuntando ahí (drop-in reserva.conf) y Hermes relee ese archivo cada vez que carga sus
+//     credenciales; como es una credencial «prestada», Hermes no guarda el secreto en auth.json;
+//   - tras escribir un token corre `hermes auth reset anthropic` (limpia estados y enfriamientos del token anterior);
+//   - late cada minuto. Si el servidor cerró la reserva (404/410), la renueva en la misma cuenta sin tocar el token;
+//   - cada 20 s mira la fila claude_code del pool en ~/.hermes/auth.json: si Hermes marcó el token como muerto (401),
+//     sin acceso (403) o con límite de uso (429 con reinicio a más de 10 min), lo reporta a la API, aparta esa cuenta,
+//     suelta la reserva y toma otra;
+//   - sin cuentas con margen espera en cola sin límite, sin archivo: Hermes sigue corriendo sus cron sin modelo;
+//   - al detenerse borra el archivo y suelta la reserva.
+// Nunca imprime ni guarda el token fuera de ese archivo. Registro: journalctl --user -u hermes-reserva.
+//
+// Variables (opcionales): CLAUDE_RESERVAS_ENV (archivo con URL/llave/máquina, por defecto ~/.config/claude-reservas/env),
+// HERMES_RESERVA_DIR, HERMES_RESERVA_AGENTE, HERMES_RESERVA_ESTIMADO, HERMES_RESERVA_ESTIMADO_SEMANAL, HERMES_BIN, HERMES_HOME.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+
+const HOME = os.homedir();
+const expandir = (p) => (p.startsWith('~/') ? path.join(HOME, p.slice(2)) : p);
+function leerEnv(f) {
+  const o = {};
+  try {
+    for (const l of fs.readFileSync(f, 'utf8').split('\n')) {
+      const m = l.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
+      if (m) o[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+    }
+  } catch {}
+  return o;
+}
+const cfg = leerEnv(expandir(process.env.CLAUDE_RESERVAS_ENV || '~/.config/claude-reservas/env'));
+const conf = (k, d) => process.env[k] ?? cfg[k] ?? d;
+const API = String(conf('CLAUDE_RESERVAS_URL', '')).replace(/\/+$/, '');
+const LLAVE = conf('CLAUDE_RESERVAS_KEY', '');
+const MAQUINA = conf('CLAUDE_RESERVAS_MAQUINA', os.hostname());
+const AGENTE = String(conf('HERMES_RESERVA_AGENTE', 'jerry-hermes-gateway')).slice(0, 100);
+const TAREA = 'Hermes: agente de Discord (gateway)';
+const TIPO = 'hermes-gateway';
+const EST5 = Number(conf('HERMES_RESERVA_ESTIMADO', 1.5));
+const EST7 = Number(conf('HERMES_RESERVA_ESTIMADO_SEMANAL', 0.5));
+const HERMES_HOME = expandir(process.env.HERMES_HOME || '~/.hermes');
+const DIR_CRED = expandir(conf('HERMES_RESERVA_DIR', path.join(HERMES_HOME, 'claude-reserva')));
+const ARCH_CRED = path.join(DIR_CRED, '.credentials.json');
+const AUTH = path.join(HERMES_HOME, 'auth.json');
+const HERMES_BIN = expandir(conf('HERMES_BIN', path.join(HERMES_HOME, 'hermes-agent/.hermes/bin/hermes')));
+const ESTADO = path.join(process.env.XDG_STATE_HOME || path.join(HOME, '.local/state'), 'hermes-reserva');
+const ARCH_EXCL = path.join(ESTADO, 'excluidas.json');
+const LATIDO_MS = 60_000;
+const REVISAR_MS = 20_000;
+const DUENO = randomBytes(24).toString('base64url'); // secreto de esta reserva: sin él nadie más puede soltarla
+const H = 3600_000;
+
+const log = (m) => process.stderr.write(`${m}\n`);
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const conJitter = (ms) => Math.round(ms * (0.6 + Math.random() * 0.8));
+const corto = (e) => String(e || '').split('@')[0];
+
+// ---------- API (igual que claude-tarea) ----------
+async function api(metodo, ruta, cuerpo) {
+  let r;
+  try {
+    r = await fetch(API + ruta, {
+      method: metodo, headers: { authorization: `Bearer ${LLAVE}`, 'content-type': 'application/json' },
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined, signal: AbortSignal.timeout(25000),
+    });
+  } catch (e) { const x = new Error(`no pude conectar con la API: ${e?.cause?.code || e?.name || 'error de red'}`); x.reintentable = true; throw x; }
+  const j = await r.json().catch(() => ({ ok: false, error: `respuesta no JSON (HTTP ${r.status})` }));
+  if (r.status >= 400) {
+    const x = new Error(`API ${ruta}: ${j.error || 'HTTP ' + r.status}${j.detalle ? ' — ' + j.detalle : ''}`);
+    x.status = r.status;
+    x.reintentable = r.status >= 500 || (r.status === 429 && ruta !== '/api/credencial');
+    const ra = Number(r.headers.get('retry-after')); if (ra > 0) x.esperaMs = Math.min(60_000, ra * 1000);
+    throw x;
+  }
+  return j;
+}
+async function reintentar(fn, veces = 6) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (e) {
+      if (e.reintentable === false || (e.status && !e.reintentable) || i >= veces - 1) throw e;
+      await dormir(e.esperaMs ?? conJitter(Math.min(30_000, 1000 * 2 ** i)));
+    }
+  }
+}
+
+// ---------- cuentas apartadas (sobreviven a un reinicio del servicio) ----------
+function leerExcl() {
+  try { const o = JSON.parse(fs.readFileSync(ARCH_EXCL, 'utf8')); const ahora = Date.now(); return Object.fromEntries(Object.entries(o).filter(([, t]) => t > ahora)); }
+  catch { return {}; }
+}
+function excluir(email, ms) {
+  const o = leerExcl(); o[email] = Date.now() + ms;
+  try { const tmp = `${ARCH_EXCL}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(o), { mode: 0o600 }); fs.renameSync(tmp, ARCH_EXCL); } catch {}
+}
+async function permitidas() {
+  const ex = leerExcl();
+  if (!Object.keys(ex).length) return undefined;
+  const est = await reintentar(() => api('GET', '/api/estado'));
+  return (est.cuentas || []).map((c) => c.email).filter((e) => !ex[e]);
+}
+
+// ---------- el archivo que lee Hermes ----------
+function escribirCred(token) {
+  // Sin refreshToken (Hermes no intenta renovarlo) y con un vencimiento lejano (si no, lo daría por vencido). Si el token
+  // de verdad deja de servir, Hermes recibe 401, marca la fila como muerta y aquí se toma otra cuenta.
+  if (saliendo) return; // se está deteniendo: no dejar un token sin reserva detrás
+  const datos = { claudeAiOauth: { accessToken: token, refreshToken: '', expiresAt: Date.now() + 300 * 24 * H, scopes: ['user:inference'] } };
+  const tmp = path.join(DIR_CRED, `.credentials.json.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(datos), { mode: 0o600 });
+  fs.renameSync(tmp, ARCH_CRED);
+}
+function borrarCred() { try { fs.rmSync(ARCH_CRED, { force: true }); } catch {} }
+
+// `hermes auth reset anthropic` con el mismo CLAUDE_CONFIG_DIR que el gateway (si no, sembraría la sesión vieja de ~/.claude).
+function resetearHermes() {
+  return new Promise((res) => {
+    execFile(HERMES_BIN, ['auth', 'reset', 'anthropic'], {
+      timeout: 120_000, env: { ...process.env, HERMES_HOME, CLAUDE_CONFIG_DIR: DIR_CRED }, cwd: HERMES_HOME,
+    }, (e) => { if (e) log(`aviso: hermes auth reset falló (${e.code ?? e.signal ?? e.message}); sigo igual`); res(); });
+  });
+}
+
+// ---------- lo que Hermes anotó del token actual ----------
+function filasClaudeCode() {
+  try { return (JSON.parse(fs.readFileSync(AUTH, 'utf8'))?.credential_pool?.anthropic || []).filter((e) => e?.source === 'claude_code'); }
+  catch { return []; }
+}
+// Enfriamientos que ya estaban al escribir el token (por si el reset falló): no son de esta cuenta.
+const enfriamientosActuales = () => new Set(filasClaudeCode().flatMap((e) => Object.values(e.model_cooldowns || {})));
+function fallaHermes(desde, enfrBase) {
+  const ahora = Date.now() / 1000;
+  for (const e of filasClaudeCode()) {
+    const marcada = (e.last_status === 'dead' || e.last_status === 'exhausted') && Number(e.last_status_at || 0) * 1000 >= desde;
+    const enfr = Object.values(e.model_cooldowns || {}).filter((t) => typeof t === 'number' && t > ahora && !enfrBase.has(t));
+    if (!marcada && !enfr.length) continue;
+    // Un enfriamiento por modelo sin estado nuevo es un 429 (Hermes enfría el modelo, no la credencial).
+    const codigo = marcada ? Number(e.last_error_code) || null : 429;
+    const msg = marcada ? `${e.last_error_reason || ''} ${e.last_error_message || ''}` : '';
+    if ((marcada && e.last_status === 'dead') || codigo === 401) return { tipo: 'token_invalido', nombre: 'token inválido (401)', apartar: 6 * H };
+    if (codigo === 403) return { tipo: 'bloqueada', nombre: 'cuenta sin acceso (403)', apartar: 6 * H };
+    const reinicio = Math.max(marcada ? Number(e.last_error_reset_at) || 0 : 0, ...enfr, 0);
+    const falta = reinicio ? reinicio - ahora : 0;
+    if (falta < 600) continue; // 429 pasajero: Hermes reintenta solo
+    const apartar = Math.min(7 * 24 * H, falta * 1000 + 5 * 60_000);
+    if (/weekly|7-day|seven-day/i.test(msg) || falta > 6 * 3600) return { tipo: 'limite_7d', nombre: 'límite semanal de uso', apartar };
+    if (/\b(opus|sonnet|haiku|fable)\b[^\n]{0,20}limit/i.test(msg)) return { tipo: 'limite_modelo', nombre: 'límite de uso de un modelo', apartar };
+    return { tipo: 'limite_5h', nombre: 'límite de uso de 5 h', apartar };
+  }
+  return null;
+}
+
+// ---------- ciclo ----------
+let actual = null; // { id, email, desde }
+let saliendo = false;
+
+async function soltar(r, codigo, motivo) {
+  try { await reintentar(() => api('POST', '/api/soltar', { id: r.id, maquina: MAQUINA, dueno: DUENO, codigo_salida: codigo, motivo }), 6); }
+  catch (e) { log(`no pude soltar la reserva ${r.id} (${e.message}); se vencerá sola sin latidos`); }
+}
+
+async function tomar(email) {
+  const cuentas = email ? undefined : await permitidas();
+  if (cuentas && !cuentas.length) return { ok: false, apartadas: true };
+  return reintentar(() => api('POST', '/api/tomar', {
+    maquina: MAQUINA, tarea: TAREA, tipo: TIPO, estimado_5h: EST5, estimado_7d: EST7, con_token: true,
+    agente: AGENTE, dueno: DUENO, email, cuentas,
+  }));
+}
+
+async function reservar() {
+  for (let i = 0; ; i++) {
+    while (saliendo) await dormir(60_000);
+    try {
+      const res = await tomar();
+      if (res.ok) {
+        const r = res.reserva;
+        let cred;
+        try { cred = await reintentar(() => api('POST', '/api/credencial', { id: r.id, maquina: MAQUINA, dueno: DUENO }), 4); }
+        catch (e) {
+          log(`no pude obtener el token de ${corto(r.email)} (${e.message}); la aparto 20 min`);
+          excluir(r.email, 20 * 60_000);
+          await soltar(r, 76, 'sin token');
+          continue;
+        }
+        escribirCred(cred.token);
+        cred.token = null;
+        const desde = Date.now();
+        await resetearHermes();
+        log(`Hermes usa ${corto(r.email)} (reserva ${r.id}; ${r.estimado_5h_pct ?? EST5}% de 5 h, ${r.estimado_7d_pct ?? EST7}% semanal)`);
+        return { id: r.id, email: r.email, desde, enfrBase: enfriamientosActuales() };
+      }
+      if (i === 0 || i % 30 === 0) {
+        if (res.apartadas) log('en cola: todas las cuentas están apartadas por fallas recientes');
+        else if (res.cuentas_con_token === 0) log('en cola: ninguna cuenta tiene token en el servidor (hay que subirlos con claude setup-token)');
+        else log(`en cola: ninguna cuenta tiene margen para ${EST5}%/${EST7}%; Hermes queda sin modelo hasta que se libere una`);
+      }
+    } catch (e) { if (i === 0 || i % 30 === 0) log(`no pude reservar: ${e.message}`); }
+    await dormir(conJitter(Math.min(120_000, 15_000 * 1.4 ** i)));
+  }
+}
+
+// El servidor cerró la reserva (venció o la cerró un admin): se pide otra en la MISMA cuenta para no cambiar el token.
+async function renovar() {
+  try {
+    const res = await tomar(actual.email);
+    if (res.ok && res.reserva?.email === actual.email) {
+      log(`reserva renovada en ${corto(actual.email)} (${res.reserva.id})`);
+      actual = { ...actual, id: res.reserva.id };
+      return true;
+    }
+    if (res.ok) await soltar(res.reserva, 0, 'renovación en otra cuenta: no se usa');
+  } catch (e) { log(`no pude renovar la reserva: ${e.message}`); }
+  return false;
+}
+
+async function vigilar() {
+  let ultLatido = Date.now();
+  for (;;) {
+    await dormir(REVISAR_MS);
+    while (saliendo) await dormir(60_000);
+    if (!fs.existsSync(ARCH_CRED)) {
+      log('el archivo de credenciales desapareció: suelto la reserva y tomo otra');
+      await soltar(actual, 0, 'archivo borrado');
+      return;
+    }
+    const f = fallaHermes(actual.desde, actual.enfrBase);
+    if (f) {
+      log(`Hermes marcó ${corto(actual.email)}: ${f.nombre}. La reporto, la aparto ${Math.round(f.apartar / 60_000)} min y tomo otra`);
+      try {
+        if (f.tipo === 'token_invalido') await api('POST', '/api/credencial', { accion: 'invalido', id: actual.id, maquina: MAQUINA, motivo: '401 en Hermes' });
+        else await api('POST', '/api/problema', { id: actual.id, maquina: MAQUINA, dueno: DUENO, tipo: f.tipo, motivo: `${f.nombre} (Hermes)` });
+      } catch (e) { log(`no pude reportar el problema (${e.message}); sigo igual`); }
+      excluir(actual.email, f.apartar);
+      borrarCred();
+      await soltar(actual, 1, `falló: ${f.nombre}`);
+      return;
+    }
+    if (Date.now() - ultLatido >= LATIDO_MS) {
+      ultLatido = Date.now();
+      try { await api('POST', '/api/latido', { id: actual.id, maquina: MAQUINA, dueno: DUENO }); }
+      catch (e) {
+        if (e.status === 404 || e.status === 410) {
+          log('el servidor cerró la reserva');
+          if (!(await renovar())) { borrarCred(); return; }
+        } else log(`latido falló (sigo): ${e.message}`);
+      }
+    }
+  }
+}
+
+async function salir(senal) {
+  if (saliendo) return;
+  saliendo = true;
+  borrarCred();
+  if (actual) await soltar(actual, 0, `servicio detenido (${senal})`);
+  borrarCred();
+  log(`detenido (${senal}): reserva suelta y archivo borrado`);
+  process.exit(0);
+}
+
+async function main() {
+  if (!API || !LLAVE) { log('falta CLAUDE_RESERVAS_URL o CLAUDE_RESERVAS_KEY (~/.config/claude-reservas/env)'); process.exit(78); }
+  fs.mkdirSync(DIR_CRED, { recursive: true, mode: 0o700 });
+  fs.chmodSync(DIR_CRED, 0o700);
+  fs.mkdirSync(ESTADO, { recursive: true, mode: 0o700 });
+  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => { salir(s); });
+  borrarCred(); // un archivo que quedó de una corrida cortada no tiene reserva detrás
+  for (;;) {
+    actual = await reservar();
+    await vigilar();
+    actual = null;
+  }
+}
+
+main().catch((e) => { log(`error: ${e?.stack || e}`); borrarCred(); process.exit(1); });

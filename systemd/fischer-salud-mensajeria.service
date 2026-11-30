@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: Salud de mensajería (métricas de WhatsApp de producción en insights: errores, desconexiones, baneos)
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=280
+ExecStart=/usr/bin/python3 %h/pipeline/salud-mensajeria.py
+StandardOutput=append:%h/pipeline/logs/salud-mensajeria.log
+StandardError=append:%h/pipeline/logs/salud-mensajeria.log

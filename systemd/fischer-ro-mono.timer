@@ -1,0 +1,10 @@
+[Unit]
+Description=Fischer: ro/Funnelchat al día cada hora
+
+[Timer]
+OnCalendar=*-*-* *:07:00
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

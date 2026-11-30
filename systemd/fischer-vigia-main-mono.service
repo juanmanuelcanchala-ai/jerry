@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: vigía de main del monorepo (commits que no son merges de PR; plan v3 §2.3 c)
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=240
+ExecStart=/usr/bin/python3 %h/pipeline/vigia-main-mono.py
+StandardOutput=append:%h/pipeline/logs/vigia-main-mono.log
+StandardError=append:%h/pipeline/logs/vigia-main-mono.log

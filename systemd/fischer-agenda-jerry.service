@@ -1,0 +1,9 @@
+[Unit]
+Description=Jerry 2.0: lee el calendario de jerry@funnelchat.com y programa la entrada a las reuniones de Meet
+
+[Service]
+Type=oneshot
+ExecStart=/home/hermes/pipeline/reuniones/.venv/bin/python /home/hermes/pipeline/reuniones/agenda-jerry.py
+StandardOutput=append:/home/hermes/pipeline/logs/agenda-jerry.log
+StandardError=append:/home/hermes/pipeline/logs/agenda-jerry.log
+TimeoutStartSec=300

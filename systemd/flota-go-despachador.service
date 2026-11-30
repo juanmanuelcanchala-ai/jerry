@@ -1,0 +1,23 @@
+# flota-go-despachador (29-nov, Juan: «pasa esto al hermes para que cada 90 segundos revise y apague máquinas, la idea es
+# que ninguna quede ociosa»). Es el despachador de la ola 1 a Go que corría en el PC de Juan: cada 90 s mira el cupo de
+# las cuentas de Claude (claude-reservas), reanuda máquinas en pausa o retoma las que quedaron sin cupo si hay lugar,
+# pausa las que esperan en cola sin lugar, pasa a Codex si tiene hueco y recoge y apaga las que terminaron.
+# Registro: ~/flota-go/ola1/despachador.log · journalctl --user -u flota-go-despachador
+[Unit]
+Description=Despachador de la flota Go (ola 1) en Instabox
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/flota-go/ola1
+Environment=GO_D=%h/flota-go/ola1
+Environment=GO_F=%h/flota-go/instabox-flota
+Environment=INSTABOX_ENV=%h/flota-go/instabox.env
+Environment=PAUSA=90
+Environment=TZ=America/Bogota
+ExecStart=/usr/bin/bash %h/flota-go/ola1/despachador.sh
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

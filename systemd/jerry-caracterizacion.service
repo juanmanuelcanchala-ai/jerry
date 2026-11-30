@@ -1,0 +1,9 @@
+[Unit]
+Description=Jerry: Caracterización (un flujo crítico por día hábil: encargo de pruebas que fijan el comportamiento actual)
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=900
+ExecStart=/usr/bin/python3 %h/pipeline/caracterizacion.py
+StandardOutput=append:%h/pipeline/logs/caracterizacion.log
+StandardError=append:%h/pipeline/logs/caracterizacion.log

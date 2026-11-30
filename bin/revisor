@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /home/hermes/.hermes/hermes-agent/.hermes/bin/hermes -p revisor "$@"

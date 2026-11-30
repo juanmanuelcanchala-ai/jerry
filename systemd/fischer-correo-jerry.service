@@ -1,0 +1,9 @@
+[Unit]
+Description=Jerry 2.0: correo de jerry@funnelchat.com (notas de Gemini e invitaciones a reuniones)
+
+[Service]
+Type=oneshot
+ExecStart=/home/hermes/pipeline/reuniones/.venv/bin/python /home/hermes/pipeline/reuniones/correo-jerry.py
+StandardOutput=append:/home/hermes/pipeline/logs/correo-jerry.log
+StandardError=append:/home/hermes/pipeline/logs/correo-jerry.log
+TimeoutStartSec=240

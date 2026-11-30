@@ -1,0 +1,88 @@
+#!/usr/bin/python3
+"""jerry-aviso: un aviso de Jerry 2.0 (26-nov, Jerry sin Discord; reemplaza a `hermes send -t discord:<canal>`).
+
+Uso: jerry-aviso <canal> [--severidad info|p2|p1] [--mencion] [--hilo CLAVE] [--emisor NOMBRE] <texto | ->
+  <canal>       clave de ~/pipeline/state/discord-channels.json (infra, listos, bloqueados, en-curso, revisiones-prs,
+                impacto-nova, vigilante, reporte-diario, specs, feedback, reuniones, requerimientos), su nombre en Discord
+                (specs-fischer, feedback-fischer) o su tema en la Torre (servidor, reporte, prs, nova).
+  --severidad   info (por defecto), p2 o p1: en la Torre, p1/p2 suenan en la campana.
+  --mencion     menciona a Juan (el aprobador de pedidos.json), como antes un <@Juan>.
+  --hilo CLAVE  va a la conversación CLAVE (spec:<clave>, reunion:<carpeta>, pedido:<n>, encargo:<id>…): si es un hilo de
+                Discord conocido, a ese hilo; si no, a un hilo local del diario.
+  --emisor      quién avisa (por defecto: el script que llamó a jerry-aviso).
+  texto         el texto, o «-» para leerlo de la entrada estándar.
+
+Usa fischer_discord: escribe en el diario de novedades (~/pipeline/state/novedades.jsonl, lo que ve la Torre) y respeta la
+bandera state/discord-solo-github (sin ella también publica en Discord, como antes; con ella, solo #revisiones-prs).
+Sale con 0 si quedó publicado, 1 si falló la publicación y 2 si el uso es incorrecto."""
+import argparse, json, os, pwd, sys
+from pathlib import Path
+
+HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+sys.path.insert(0, str(HOME / ".hermes" / "scripts"))
+ALIAS = {"specs-fischer": "specs", "feedback-fischer": "feedback", "servidor": "infra", "reporte": "reporte-diario",
+         "prs": "revisiones-prs", "nova": "impacto-nova", "pedidos": "pedidos-fischer"}
+
+
+def emisor_padre():
+    """El script que llamó a jerry-aviso (bash x.sh → x.sh; python3 y.py → y.py)."""
+    try:
+        import fischer_discord as fd
+        cmd = Path(f"/proc/{os.getppid()}/cmdline").read_bytes().decode(errors="replace").split("\0")
+        return fd._nombre_proceso(cmd) or "jerry-aviso"
+    except Exception:
+        return "jerry-aviso"
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="jerry-aviso", description="Aviso de Jerry 2.0 (diario de la Torre; Discord según la bandera).")
+    ap.add_argument("canal")
+    ap.add_argument("--severidad", choices=("info", "p2", "p1"), default="info")
+    ap.add_argument("--mencion", action="store_true")
+    ap.add_argument("--hilo")
+    ap.add_argument("--emisor")
+    ap.add_argument("texto", nargs="*")
+    a = ap.parse_args()
+    if not a.texto:
+        ap.error("falta el texto (o «-» para leerlo de la entrada estándar)")
+    texto = sys.stdin.read() if a.texto == ["-"] else " ".join(a.texto)
+    if not texto.strip():
+        ap.error("el texto está vacío")
+    if a.emisor:
+        os.environ["NOVEDADES_EMISOR"] = a.emisor
+    elif not os.environ.get("NOVEDADES_EMISOR"):
+        os.environ["NOVEDADES_EMISOR"] = emisor_padre()
+    import fischer_discord as fd
+    canales = json.loads((fd.STATE_DIR / "discord-channels.json").read_text())
+    clave = ALIAS.get(a.canal, a.canal)
+    if a.canal.isdigit() and a.canal in {str(v) for v in canales.values()}:
+        cid = a.canal
+        clave = next(k for k, v in canales.items() if str(v) == a.canal)
+    elif clave in canales:
+        cid = str(canales[clave])
+    elif clave == "pedidos-fischer" and (fd._json(fd.STATE_F, {}) or {}).get("channel"):
+        cid = str(fd._json(fd.STATE_F, {})["channel"])
+    else:
+        ap.error(f"canal desconocido: {a.canal} (válidos: {', '.join(sorted(canales))})")
+    destino = cid
+    if a.hilo:
+        # un hilo de Discord ya anotado con esa clave (novedades-hilos.json); si no, el hilo local con esa clave
+        hilos = fd._hilos()
+        discord_id = next((h for h, r in hilos.items() if (r or {}).get("hilo") == a.hilo and h.isdigit()), None)
+        if discord_id:
+            destino = discord_id
+        else:
+            if a.hilo not in hilos:
+                fd.registrar_hilo(a.hilo, clave, a.hilo)
+            destino = a.hilo
+    mencion = (fd._aprobador() or None) if a.mencion else None
+    try:
+        fd.post(destino, texto, mention=mencion, severidad=a.severidad, mencion=a.mencion)
+    except Exception as e:
+        print(f"jerry-aviso: no pude publicar: {str(e)[:300]}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

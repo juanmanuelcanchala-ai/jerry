@@ -1,0 +1,93 @@
+{
+  "jobs": [
+    {
+      "id": "4322d8e7bb8e",
+      "name": "vigilante-github",
+      "script": "github-watch.py",
+      "no_agent": true,
+      "prompt": "",
+      "skills": [],
+      "model": null,
+      "provider": null,
+      "schedule": {
+        "kind": "interval",
+        "minutes": 5,
+        "display": "every 5m"
+      },
+      "enabled": true,
+      "deliver": "discord:1000000000000000318"
+    },
+    {
+      "id": "6b6b3229ba5a",
+      "name": "limites-claude-kiro",
+      "script": "limits-watch.py",
+      "no_agent": true,
+      "prompt": "",
+      "skills": [],
+      "model": null,
+      "provider": null,
+      "schedule": {
+        "kind": "interval",
+        "minutes": 10,
+        "display": "every 10m"
+      },
+      "enabled": true,
+      "deliver": "local",
+      "failure_deliver": "local"
+    },
+    {
+      "id": "062d4817bd15",
+      "name": "repos-al-dia",
+      "script": "sync-repos.py",
+      "no_agent": true,
+      "prompt": "",
+      "skills": [],
+      "model": null,
+      "provider": null,
+      "schedule": {
+        "kind": "cron",
+        "expr": "30 10 * * *",
+        "display": "30 10 * * *"
+      },
+      "enabled": true,
+      "deliver": "local",
+      "failure_deliver": "local"
+    },
+    {
+      "id": "057da49a8312",
+      "name": "reporte-diario",
+      "script": "daily-report.py",
+      "no_agent": true,
+      "prompt": "",
+      "skills": [],
+      "model": null,
+      "provider": null,
+      "schedule": {
+        "kind": "cron",
+        "expr": "59 4 * * *",
+        "display": "59 4 * * *"
+      },
+      "enabled": true,
+      "deliver": "local",
+      "failure_deliver": "local"
+    },
+    {
+      "id": "7d374dab6f1b",
+      "name": "pedidos-fischer",
+      "script": "pedidos-watch.py",
+      "no_agent": true,
+      "prompt": "",
+      "skills": [],
+      "model": null,
+      "provider": null,
+      "schedule": {
+        "kind": "interval",
+        "minutes": 2,
+        "display": "every 2m"
+      },
+      "enabled": true,
+      "deliver": "local",
+      "failure_deliver": "local"
+    }
+  ]
+}

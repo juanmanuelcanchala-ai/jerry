@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: Centinela de AWS, nivel 6 (logs de producción: base, Redis, SQS, Lambda)
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=280
+ExecStart=/usr/bin/python3 %h/pipeline/centinela-aws.py
+StandardOutput=append:%h/pipeline/logs/centinela-aws.log
+StandardError=append:%h/pipeline/logs/centinela-aws.log

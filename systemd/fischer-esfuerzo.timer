@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: ordenar la cola cada hora
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=1h
+[Install]
+WantedBy=timers.target

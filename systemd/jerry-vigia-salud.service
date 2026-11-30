@@ -1,0 +1,10 @@
+[Unit]
+Description=Jerry 2.0: vigía de la salud (fotos de los VPS en state/flota y vigilantes que fallan en silencio)
+
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=120
+ExecStart=/usr/bin/python3 %h/pipeline/vigia-salud.py
+StandardOutput=append:%h/pipeline/logs/vigia-salud.log
+StandardError=append:%h/pipeline/logs/vigia-salud.log

@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: Investigador cada 2 h (como mucho 3 investigaciones y 2 specs por día)
+[Timer]
+OnCalendar=*-*-* 00/2:25:00
+Persistent=false
+[Install]
+WantedBy=timers.target

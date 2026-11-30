@@ -1,0 +1,21 @@
+# Nada de estado, datos ni secretos en este repo
+pipeline/state/
+pipeline/logs/
+pipeline/archivo-bak/
+pipeline/tmp-op/
+pipeline/review-wt/
+pipeline/baselines/
+pipeline/entregas/
+pipeline/reuniones/*/
+hermes/secretos/
+*.log
+*.lock
+*.db
+*.db-*
+*.env
+.env
+.fc_secrets
+.credentials*
+auth.json
+__pycache__/
+node_modules/

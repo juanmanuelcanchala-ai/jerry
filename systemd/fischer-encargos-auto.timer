@@ -1,0 +1,10 @@
+[Unit]
+Description=Cada 5 min: encargos-auto
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

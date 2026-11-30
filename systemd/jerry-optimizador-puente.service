@@ -1,0 +1,8 @@
+[Unit]
+Description=Jerry 2.0: puente con el optimizador de jerry 5 (repos, datos, hallazgos e informe)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/pipeline/optimizador-puente.py
+Nice=10
+TimeoutStartSec=1500

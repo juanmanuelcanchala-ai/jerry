@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Botón único de Fischer.
+#   fischer frena [--ya] [motivo]  freno: no toma tarjetas, nada sale hacia GitHub (push, PR, comentarios, merges),
+#                                   los vigilantes no corren y los crons quedan en pausa. Con --ya además detiene el
+#                                   runner al instante (las tarjetas a medias vuelven a la cola al arrancar).
+#   fischer sigue                   quita el freno, reanuda los crons y arranca el runner.
+#   fischer solo-pedidos            con el freno puesto, atiende solo #pedidos-fischer (cron de pedidos + runner con tarjetas [pedido-N]).
+#   fischer estado                  freno, runner, crons, tarjetas en curso y gasto de las últimas 24 h.
+set -uo pipefail
+ST="$HOME/pipeline/state"
+STOP="$ST/stop-all"
+LOG="$HOME/pipeline/kiro-runner.log"
+# vigilante-github, pedidos-fischer, repos-al-dia, reporte-diario, limites-claude-kiro
+CRONS=(4322d8e7bb8e 7d374dab6f1b 062d4817bd15 057da49a8312 6b6b3229ba5a)
+
+# 26-nov (Jerry sin Discord): por jerry-aviso (diario de la Torre y, sin state/discord-solo-github, #infra como antes)
+aviso() { printf '%s' "$1" | NOVEDADES_EMISOR=fischer "$HOME/.local/bin/jerry-aviso" infra - >/dev/null 2>&1 || true; }
+
+case "${1:-estado}" in
+  frena)
+    shift
+    ya=0; [ "${1:-}" = "--ya" ] && { ya=1; shift; }
+    motivo="${*:-sin motivo}"
+    echo "$(date -Is) $motivo" > "$STOP"
+    rm -f "$ST/solo-pedidos"
+    for c in "${CRONS[@]}"; do hermes cron pause "$c" >/dev/null 2>&1; done
+    [ $ya = 1 ] && systemctl --user stop kiro-runner
+    echo "$(date '+%F %T') FRENO: $motivo" >> "$LOG"
+    aviso "**Fischer frenado** ($motivo). No toma tarjetas ni publica nada en GitHub.$([ $ya = 1 ] && echo ' Runner detenido.')"
+    echo "Fischer frenado ($motivo)."
+    ;;
+  solo-pedidos)
+    [ -f "$STOP" ] || { echo "Fischer no está frenado: no hace falta"; exit 0; }
+    touch "$ST/solo-pedidos"
+    hermes cron resume 7d374dab6f1b >/dev/null 2>&1
+    systemctl --user start kiro-runner
+    echo "$(date "+%F %T") SOLO PEDIDOS" >> "$LOG"
+    aviso "**Fischer** · modo solo pedidos: atiendo #pedidos-fischer; issues, roadmap, impacto y revisiones siguen frenados."
+    echo "Fischer: solo pedidos."
+    ;;
+  sigue)
+    rm -f "$STOP" "$ST/solo-pedidos"
+    for c in "${CRONS[@]}"; do hermes cron resume "$c" >/dev/null 2>&1; done
+    systemctl --user start kiro-runner
+    echo "$(date '+%F %T') SIGUE" >> "$LOG"
+    aviso "**Fischer sigue**: crons reanudados y runner en marcha."
+    echo "Fischer en marcha."
+    ;;
+  estado)
+    [ -f "$STOP" ] && echo "freno: ACTIVO desde $(cut -c1-80 "$STOP")$([ -f "$ST/solo-pedidos" ] && echo  · modo SOLO PEDIDOS)" || echo "freno: no"
+    echo "runner: $(systemctl --user is-active kiro-runner)"
+    hermes cron list 2>/dev/null | grep -E '^\s+[0-9a-f]{12} ' | sed 's/^ */cron: /'
+    echo "tarjetas: $(hermes kanban list --json 2>/dev/null | python3 -c 'import json,sys,collections;print(dict(collections.Counter(t["status"] for t in json.load(sys.stdin))))')"
+    python3 - "$ST/sesiones.jsonl" <<'EOF'
+import json, sys, time, collections
+try:
+    regs = [json.loads(l) for l in open(sys.argv[1])]
+except FileNotFoundError:
+    regs = []
+regs = [r for r in regs if r["ts"] > time.time() - 86400]
+por = collections.defaultdict(lambda: [0, 0.0, 0.0])
+for r in regs:
+    a = por[(r["flujo"], r["motor"])]; a[0] += 1; a[1] += r.get("usd") or 0; a[2] += r.get("creditos") or 0
+print(f"sesiones 24 h: {len(regs)}")
+for (fl, mo), (n, usd, cr) in sorted(por.items(), key=lambda x: -x[1][0]):
+    print(f"  {fl:18} {mo:7} {n:3} llamadas · {usd:6.2f} usd equiv · {cr:7.1f} créditos")
+EOF
+    ;;
+  *) echo "uso: fischer frena [--ya] [motivo] | solo-pedidos | sigue | estado" >&2; exit 2 ;;
+esac

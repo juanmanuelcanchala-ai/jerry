@@ -1,0 +1,9 @@
+[Unit]
+Description=Fischer: verificación después del deploy (el cambio de cada PR está en lo que sirve producción)
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=600
+ExecStart=/usr/bin/python3 %h/pipeline/verificar-prod.py
+StandardOutput=append:%h/pipeline/logs/verificar-prod.log
+StandardError=append:%h/pipeline/logs/verificar-prod.log

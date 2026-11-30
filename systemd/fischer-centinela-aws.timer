@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: Centinela de AWS cada 5 min (2 min después de cerrar cada ventana, por el atraso de los logs)
+[Timer]
+OnCalendar=*:02/5:10
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

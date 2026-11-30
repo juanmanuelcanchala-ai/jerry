@@ -1,0 +1,11 @@
+[Unit]
+Description=Jerry 2.0: revisión activa de Sentry (errores de producción -> issues, encargos y resumen diario para Juan)
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/sentry-activo.py
+StandardOutput=append:/home/hermes/pipeline/logs/sentry-activo.log
+StandardError=append:/home/hermes/pipeline/logs/sentry-activo.log
+TimeoutStartSec=2700

@@ -1,0 +1,6 @@
+[Unit]
+Description=Fischer: guardián del VPS (emergencias de carga/memoria)
+[Service]
+Type=oneshot
+Nice=-5
+ExecStart=/bin/bash %h/pipeline/guardian.sh

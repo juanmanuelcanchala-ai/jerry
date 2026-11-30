@@ -1,0 +1,19 @@
+[Unit]
+Description=Hermes usa una cuenta de Claude de la reserva (claude-reservas)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node /home/hermes/.local/bin/hermes-reserva
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HERMES_HOME=/home/hermes/.hermes
+Restart=always
+RestartSec=15
+RestartPreventExitStatus=78
+KillSignal=SIGTERM
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

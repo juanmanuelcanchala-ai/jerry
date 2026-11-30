@@ -1,0 +1,8 @@
+[Unit]
+Description=Fischer: vigía de producción cada minuto
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

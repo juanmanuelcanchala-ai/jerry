@@ -1,0 +1,7 @@
+[Unit]
+Description=Fischer: novedades de whatsmeow para fun-api, una vez por día (después de sync-repos)
+[Timer]
+OnCalendar=*-*-* 11:15:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

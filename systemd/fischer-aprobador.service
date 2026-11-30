@@ -1,0 +1,6 @@
+[Unit]
+Description=Fischer: aprobador de specs (aprueba en nombre de Juan)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/pipeline/aprobador-specs.py
+TimeoutStartSec=3600

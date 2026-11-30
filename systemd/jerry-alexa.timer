@@ -1,0 +1,10 @@
+[Unit]
+Description=Cada minuto: respuestas de Alexa a los pedidos de Jerry
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

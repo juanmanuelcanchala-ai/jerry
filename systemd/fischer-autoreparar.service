@@ -1,0 +1,8 @@
+[Unit]
+Description=Fischer: auto-reparador (reencola tarjetas trabadas por causas conocidas)
+[Service]
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/pipeline/autoreparar.py
+StandardOutput=append:%h/pipeline/logs/autoreparar.log
+StandardError=append:%h/pipeline/logs/autoreparar.log

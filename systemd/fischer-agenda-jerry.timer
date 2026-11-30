@@ -1,0 +1,10 @@
+[Unit]
+Description=Cada 10 min: agenda de Jerry
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=10min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

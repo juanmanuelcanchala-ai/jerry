@@ -1,0 +1,13 @@
+[Unit]
+Description=Jerry 2.0: evaluador semanal (DORA, aciertos y costo de Jerry como sistema) a Juan por WhatsApp
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/hermes/pipeline
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/evaluador-semanal.py
+StandardOutput=append:/home/hermes/pipeline/logs/evaluador-semanal.log
+StandardError=append:/home/hermes/pipeline/logs/evaluador-semanal.log
+TimeoutStartSec=1800
+Nice=10

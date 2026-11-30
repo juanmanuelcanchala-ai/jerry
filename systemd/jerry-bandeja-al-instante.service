@@ -1,0 +1,14 @@
+[Unit]
+Description=Jerry 2.0: bandeja al instante (corre la pasada apenas llega un mensaje de WhatsApp)
+After=wacli-jerry.service
+
+[Service]
+Type=simple
+Environment=HOME=/home/hermes
+Environment=PATH=/home/hermes/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /home/hermes/pipeline/bandeja-al-instante.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

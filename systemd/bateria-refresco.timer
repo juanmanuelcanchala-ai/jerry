@@ -1,0 +1,12 @@
+# Todos los días a las 09:30 UTC (04:30 en Bogotá): main del día listo antes de que arranquen los encargos.
+# 27-nov: habilitado.
+[Unit]
+Description=Batería en Instabox: refresco diario de snapshots
+
+[Timer]
+OnCalendar=*-*-* 09:30:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

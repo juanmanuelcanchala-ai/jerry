@@ -1,0 +1,10 @@
+[Unit]
+Description=Cada 30 min: ideas de producto de los grupos de WhatsApp al tablero de requerimientos
+
+[Timer]
+OnBootSec=7min
+OnUnitActiveSec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

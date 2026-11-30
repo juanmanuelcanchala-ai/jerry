@@ -1,0 +1,169 @@
+# Política de rollback automático del Centinela (28-nov; Juan: «termina de completar … centinela»).
+# La aplica ~/pipeline/centinela-rollback.py (timer jerry-centinela-rollback, cada 2 min). En corto:
+#   un deploy a PRODUCCIÓN del monorepo que deja una regresión clara y atribuible (las señales de abajo), sin migraciones
+#   entre el sha anterior y el nuevo y sin causa externa → se vuelve a desplegar el sha anterior de ESA app (las mismas
+#   partes que salieron en ese deploy). Si la app no se puede desplegar por sha (nova, pay, ads), un PR de revert por el
+#   camino rápido. Después: la app queda frenada en el camino rápido (state/rollback-frenos/<app>.json; main todavía trae el
+#   cambio) hasta que salga el arreglo, se lanza un encargo de corrección hacia adelante si el PR culpable es de Jerry y Juan
+#   recibe el aviso con la evidencia. Con migraciones, sin forma segura, tarde o con un deploy encima: no se toca y Juan
+#   recibe «Me bloquea: …» con la evidencia.
+# Interruptores: state/rollback-auto-off (detecta y avisa a Juan, NO ejecuta) y state/centinela-rollback-off (no corre).
+# Nunca en cadena: un rollback por app y por deploy como mucho; nunca se revierte un deploy de rollback ni el deploy del
+# arreglo mientras la app está frenada; como mucho un rollback automático por app cada `una_por_app_h`.
+# Umbrales calibrados con el backtest del 28-nov (deploy-ledger + Sentry, 14-28 nov): ver cambios-operador.md.
+
+modo: auto                # auto = ejecuta; propone = solo «Me bloquea» a Juan (igual que state/rollback-auto-off)
+ventana_min: 60           # señales que nacen hasta N min después de que terminó el deploy se le atribuyen a ese deploy
+edad_max_min: 120         # pasado esto desde el fin del deploy ya no se hace rollback (otras cosas pudieron depender) → Juan
+una_por_app_h: 24         # como mucho un rollback automático por app en este tiempo; el segundo va a Juan
+seguir_rollback_min: 30   # el deploy del rollback tiene este tiempo para terminar en verde; si no, «Me bloquea»
+
+sentry:                   # issue NUEVO (lifetime.firstSeen después del inicio del deploy) en un proyecto de la app
+  min_eventos: 20         # eventos desde que nació (en la ventana) …
+  min_usuarios: 5         # … o tantos usuarios/IPs distintos
+  exigir_frames: true     # algún frame propio (inApp) en un archivo que cambió ese deploy: si no, no es atribuible
+  sigue_min: 15           # tuvo eventos en los últimos N min (una ráfaga que ya pasó no justifica volver atrás)
+  manejado_min_usuarios: 5   # handled=yes (atrapado por el código) solo cuenta con tantos usuarios distintos
+  niveles: [error, fatal]
+  rafaga_5xx:             # muchos issues NUEVOS «Request failed with status code 5xx» en los front de la app, justo después
+    min_issues: 5         # de un deploy que sacó su backend (23-nov: deploy sin APP_KEY → ~20 issues 500 en 5 min). Sin frames:
+    min_eventos: 50       # la señal es la ráfaga; unos 503 sueltos o un Network Error no alcanzan.
+    ventana_min: 30
+
+vigia:                    # vigia-prod.py: la parte de la app no responde (2 pruebas seguidas = caída)
+  min_caido_min: 3        # sigue caída hace N min
+  max_apps_a_la_vez: 2    # si caen más apps distintas a la vez, es algo compartido (AWS, DNS, CloudFront), no el deploy
+
+alarmas:                  # centinela-alarmas.py: alarma P1 de un servicio de la app que entra en ALARM después del deploy
+  severidades: [P1]
+
+qa:                       # QA en producción. Dos fuentes:
+  # 1. qa-postdeploy.py (28-nov): state/qa-postdeploy.jsonl, evento «resultado» con resultado «falla» y «rompe_prod»: true
+  #    (no las pruebas --sin-entrega) de un PR que salió en ESE deploy. Su corrección hacia adelante (fix-prod-<N>, PR con
+  #    «Corrige hacia adelante #N») la lanza qa-postdeploy.py y pasa el freno; el Centinela no lanza otra.
+  # 2. QA sintético (otro agente): state/incidentes.jsonl.
+  # Contrato de la línea: {"ts": epoch, "fuente": "qa-sintetico", "app": "<app del monorepo>", "sha": "<sha desplegado>"
+  #   (o "run_id"), "regresion": true, "resumen": "...", "evidencia": "<ruta o link>"}. Solo cuenta con "regresion": true
+  #   (el QA comprobó que antes andaba o que la falla se repite): una prueba inestable no tumba un deploy.
+  fuentes: [qa, qa-postdeploy, qa-sintetico, qa-prod]
+  ventana_min: 90
+
+flags:
+  # 28-nov: FunnelChat no tiene flags que se apaguen sin tocar la base ni desplegar. Lo más parecido son las betas de
+  # accounts (beta_features.default_version + user_feature_versions, PATCH /api/admin/beta-features/{id}): viven en la base
+  # de producción y piden credenciales de admin; las variables de Vapor y el environment.js de los front se fijan al
+  # desplegar. Cuando exista un flag remoto (sin base ni deploy), se carga acá y la política lo prefiere al rollback.
+  metodo: ninguno         # ninguno | <futuro: p. ej. «appconfig» o «archivo-s3»>
+  por_app: {}             # app: [{nombre, apaga: <cómo>, archivos: [rutas que lo usan]}]
+
+culpable_ajeno: juan      # PR culpable de una persona: juan (el freno queda hasta su arreglo) | revert_pr
+
+apps:
+  conversations:
+    parte_backend: backend   # la que responde la API (para la ráfaga de 5xx)
+    workflow: conversations-deploy.yml
+    metodo: sha           # sha = tag rollback-* en el sha anterior + workflow_dispatch con --ref ese tag
+    job_prod: [marcar-produccion]
+    partes:
+      backend: {rutas: [apps/conversations/back/], jobs: ["^deploy-backend$"]}
+      conversations: {rutas: [apps/conversations/front/conversations/], jobs: ["^deploy-frontend-app \\(conversations\\)$"]}
+      chat: {rutas: [apps/conversations/front/chat/], jobs: ["^deploy-frontend-app \\(chat\\)$"]}
+    sentry: {conversations-api: backend, conversations: conversations, chat: chat}
+    vigia: {conversations-api: backend, conversations: conversations, chat: chat, agent-chat: chat}
+    alarmas: {centinela-P1-conversations-api-5xx: backend, centinela-P1-conversations-api-scheduler-parado: backend,
+              centinela-P1-conversations-api-cola-sin-consumo: backend}
+  accounts:
+    parte_backend: deploy_backend   # la que responde la API (para la ráfaga de 5xx)
+    workflow: accounts-deploy.yml
+    metodo: sha
+    job_prod: [marcar-produccion]
+    partes:
+      deploy_backend: {rutas: [apps/accounts/back/], jobs: ["^deploy-backend$"]}
+      deploy_auth: {rutas: [apps/accounts/front/auth/], jobs: ["^deploy-frontend-app \\(auth\\)$"]}
+      deploy_account: {rutas: [apps/accounts/front/account/], jobs: ["^deploy-frontend-app \\(account\\)$"]}
+      deploy_dashboard: {rutas: [apps/accounts/front/dashboard/], jobs: ["^deploy-frontend-app \\(dashboard\\)$"]}
+      deploy_devices: {rutas: [apps/accounts/front/dashboard/], jobs: ["^deploy-frontend-app \\(devices\\)$"]}
+    sentry: {accounts-api: deploy_backend, accounts: deploy_account, dashboard: deploy_dashboard, login: deploy_auth}
+    vigia: {accounts-api: deploy_backend, accounts: deploy_account, dashboard: deploy_dashboard, login: deploy_auth}
+    alarmas: {centinela-P1-accounts-api-5xx: deploy_backend, centinela-P1-accounts-api-cola-sin-consumo: deploy_backend}
+  communities:
+    parte_backend: backend   # la que responde la API (para la ráfaga de 5xx)
+    workflow: communities-deploy.yml
+    metodo: sha
+    job_prod: [marcar-produccion]
+    partes:
+      backend: {rutas: [apps/communities/back/], jobs: ["^deploy-backend$"]}   # con backend salen también los workers
+      frontend: {rutas: [apps/communities/front/], jobs: ["^deploy-frontend$"]}
+      workers: {rutas: [apps/communities/back/], jobs: ["^Deploy workers"]}
+    sentry: {communities-api: backend, cli-communities-api: workers, communities: frontend}
+    vigia: {communities-api: backend, communities: frontend}
+    alarmas: {centinela-P1-communities-api-5xx: backend, centinela-P1-communities-api-cola-sin-consumo: backend,
+              centinela-P1-communities-api-scheduler-parado: backend, centinela-P1-cli-communities-api-status-check: workers}
+  super-agents:
+    parte_backend: backend   # la que responde la API (para la ráfaga de 5xx)
+    workflow: super-agents-deploy.yml
+    metodo: sha
+    entorno_github: super-agents-production   # sus jobs no dicen el ambiente: se mira el deployment de GitHub
+    partes:
+      backend: {rutas: [apps/super-agents/back/python/], jobs: ["^Deploy backend$"]}
+      meta_api: {rutas: [apps/super-agents/back/go/], jobs: ["^Deploy meta-api$"]}
+      panel: {rutas: [apps/super-agents/front/panel/], jobs: ["^Deploy panel$"]}
+      manage: {rutas: [apps/super-agents/front/manage/], jobs: ["^Deploy manage$"]}
+      meta: {rutas: [apps/super-agents/front/meta/], jobs: ["^Deploy meta$"]}
+    sentry: {ai-agent-api: backend, ai-agent-frontend: panel}
+    vigia: {"super-agents (ai-agent-api)": backend, aiagents: panel}
+    alarmas: {centinela-P1-ai-agent-python-api-errores: backend, centinela-P1-ai-agent-python-api-status-check: backend,
+              centinela-P1-ai-agent-python-cola-sin-consumo: backend}
+  backoffice:
+    workflow: backoffice-deploy.yml
+    metodo: sha
+    job_prod: ["Deploy (production)"]
+    partes:
+      app: {rutas: [apps/backoffice/], jobs: ["^Deploy \\(production\\)$"], sin_input: true}
+    sentry: {backoffice: app}
+    vigia: {backoffice: app}
+    alarmas: {}
+  whalinks:
+    workflow: whalinks-deploy.yml
+    metodo: input_ref     # su workflow tiene el input «ref» (rama, tag o SHA): se despliega el sha anterior por ahí
+    job_prod: ["^Deploy .* to production$"]
+    partes:
+      app: {rutas: [apps/whalinks/], jobs: ["^Deploy .* to production$"], sin_input: true}
+    sentry: {wha-link: app}
+    vigia: {}
+    alarmas: {centinela-P1-whalink-api-5xx: app}
+  nova:
+    workflow: nova-build-image.yml
+    metodo: revert        # deploy-ecs solo corre desde refs/heads/main: no se puede por sha → PR de revert (camino rápido)
+    job_prod: [deploy-ecs]
+    partes:
+      app: {rutas: [apps/nova/], jobs: ["^deploy-ecs$"], sin_input: true}
+    sentry: {}
+    vigia: {"nova (assistant)": app, nova-mcp: app}
+    alarmas: {centinela-P1-nova-ecs-5xx: app, centinela-P1-nova-mcp-sin-hosts-sanos: app,
+              centinela-P1-personal-assistant-sin-hosts-sanos: app}
+  pay:
+    workflow: pay-deploy.yml
+    metodo: revert        # el environment pay-production solo acepta main
+    job_prod: ["Vercel (production)"]
+    partes:
+      app: {rutas: [apps/pay/], jobs: ["^Vercel \\(production\\)$"], sin_input: true}
+    sentry: {}
+    vigia: {"pay (checkout)": app}
+    alarmas: {}
+  ads:
+    workflow: ads-deploy.yml
+    metodo: revert        # el environment ads-production solo acepta main
+    job_prod: ["EC2 (production)"]
+    partes:
+      app: {rutas: [apps/ads/], jobs: ["^EC2 \\(production\\)$"], sin_input: true}
+    sentry: {}
+    vigia: {ads: app}
+    alarmas: {centinela-P1-ads-sin-hosts-sanos: app, centinela-P1-ads-status-check: app}
+  stats:
+    workflow: stats-deploy.yml
+    metodo: ninguno       # sin Sentry ni deploy por sha conocido: se avisa a Juan
+    partes: {}
+    sentry: {}
+    vigia: {stats: app}
+    alarmas: {}

@@ -1,0 +1,27 @@
+[Unit]
+Description=Torre de los VPS: despachador del chat de la flota (despierta a los agentes con contesta=auto)
+Documentation=file:%h/.local/share/torre-chat/README.md
+After=network-online.target
+Wants=network-online.target
+# Sin el archivo de secreto la unidad no arranca (y no entra en un bucle de reinicios).
+ConditionPathExists=%h/.config/torre-chat.env
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/bin/torre-chat despachar
+Restart=always
+RestartSec=20
+# 4 = configuración inválida (secreto sin 0600, sin URL o key) u otro despachador con el candado: reintentar no sirve.
+RestartPreventExitStatus=4
+# hermes va justo de CPU: el despachador y los motores que lanza (hermes, kiro, claude) ceden el paso y tienen tope.
+Nice=10
+CPUQuota=25%
+MemoryMax=1500M
+# Al detener: SIGTERM a todo el grupo (también al motor en curso; claude-tarea suelta su reserva).
+TimeoutStopSec=30
+Environment=PYTHONUNBUFFERED=1
+# El log propio va a ~/pipeline/logs/torre-chat.log (rota a los 5 MB); lo que salga por stdout o stderr (un error al
+# arrancar) queda en el journal: journalctl --user -u torre-chat-despacho
+
+[Install]
+WantedBy=default.target

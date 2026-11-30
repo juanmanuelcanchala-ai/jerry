@@ -1,0 +1,11 @@
+# 27-nov (Juan: «requiero bajarlo a 20 min máximo»): encargos-auto apenas la bandeja anota una promesa nueva, sin esperar el
+# timer de 5 min (que queda de respaldo). encargos-auto tarda 1-2 s y lanza cada issue una sola vez.
+[Unit]
+Description=Jerry 2.0: encargos-auto apenas cambia avisar-en-prod.json
+
+[Path]
+PathChanged=/home/hermes/whatsapp-jerry/avisar-en-prod.json
+Unit=fischer-encargos-auto.service
+
+[Install]
+WantedBy=default.target

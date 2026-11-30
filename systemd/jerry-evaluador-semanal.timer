@@ -1,0 +1,10 @@
+[Unit]
+Description=Evaluador semanal de Jerry para Juan: lunes 7:15 Bogotá (12:15 UTC), antes del reporte del equipo; 10:15 Bogotá si no salió
+
+[Timer]
+OnCalendar=Mon *-*-* 12:15:00 UTC
+OnCalendar=Mon *-*-* 15:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

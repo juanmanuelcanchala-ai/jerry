@@ -1,0 +1,7 @@
+[Unit]
+Description=Cada 3 h: cierre de errores de Sentry ya arreglados (sentry-cerrar.py; no corre sin SENTRY_WRITE_TOKEN)
+[Timer]
+OnCalendar=*-*-* 00/3:20:00
+AccuracySec=1min
+[Install]
+WantedBy=timers.target

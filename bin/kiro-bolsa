@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Cliente de la bolsa de cuentas de Kiro (servidor en vps4 / jerry-5). 21-nov-2026.
+
+  kiro-bolsa tomar [--etiqueta T] [--excluir a,b] [--preferir A] [--minutos N]
+      Pide una cuenta. Deja su sesión al día en ~/.kiro-cuentas/<alias>, o usa la sesión por defecto si es de esa
+      cuenta. Imprime JSON con id, alias y xdg (lo que va en XDG_DATA_HOME; "" = sesión por defecto).
+      Si la bolsa no responde, elige entre las copias locales con el último saldo conocido y devuelve "id": null.
+  kiro-bolsa soltar <id> [--resultado ok|agotada|sesion|error] [--creditos N] [--alias A]
+  kiro-bolsa estado [--json]      saldo de cada cuenta y préstamos en curso (de todas las VPS)
+  kiro-bolsa sincronizar          trae las sesiones que falten o hayan cambiado
+  kiro-bolsa medir                pide a la bolsa medir ahora
+
+Se apaga con ~/.config/kiro-bolsa/off (o KIRO_BOLSA=off): `tomar` sale con código 3 y el delegado vuelve a elegir
+cuenta solo, como antes. Configuración en ~/.config/kiro-bolsa/env (KIRO_BOLSA_HOST, KIRO_BOLSA_USUARIO, KIRO_BOLSA_LLAVE).
+"""
+import base64
+import contextlib
+import fcntl
+import gzip
+import hashlib
+import json
+import os
+import re
+import shlex
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HOME = Path.home()
+CONF = HOME / ".config" / "kiro-bolsa"
+CACHE = HOME / ".cache" / "kiro-bolsa"
+CUENTAS = HOME / ".kiro-cuentas"
+ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}$")
+CLAVES_SESION = ("kirocli:odic:token", "kirocli:odic:device-registration")
+
+
+class Falla(Exception):
+    pass
+
+
+class SinConexion(Falla):
+    """No se pudo hablar con la bolsa (red, ssh). Solo en este caso `tomar` elige entre las copias locales."""
+
+
+def config():
+    c = {"KIRO_BOLSA_HOST": "", "KIRO_BOLSA_USUARIO": "bolsa", "KIRO_BOLSA_LLAVE": str(HOME / ".ssh" / "kiro_bolsa")}
+    with contextlib.suppress(FileNotFoundError):
+        for linea in (CONF / "env").read_text().splitlines():
+            if "=" in linea and not linea.lstrip().startswith("#"):
+                k, v = linea.split("=", 1)
+                c[k.strip()] = v.strip()
+    c.update({k: v for k, v in os.environ.items() if k.startswith("KIRO_BOLSA_")})
+    return c
+
+
+def apagada():
+    return (CONF / "off").exists() or os.environ.get("KIRO_BOLSA", "").lower() == "off"
+
+
+@contextlib.contextmanager
+def candado():
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with open(CACHE / ".candado", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def llamar(*palabras, intentos=3, espera=60):
+    """Un verbo en la bolsa por SSH. Reintenta si la conexión falla (el puerto 22 de estas VPS a veces no contesta al
+    primer intento). Devuelve el JSON o lanza Falla."""
+    c = config()
+    if not c["KIRO_BOLSA_HOST"]:
+        raise SinConexion("falta KIRO_BOLSA_HOST en ~/.config/kiro-bolsa/env")
+    cmd = ["ssh", "-i", os.path.expanduser(c["KIRO_BOLSA_LLAVE"]), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+           "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
+           "-o", f"UserKnownHostsFile={CONF / 'known_hosts'}", "-o", "StrictHostKeyChecking=yes",
+           "-o", "LogLevel=ERROR", f"{c['KIRO_BOLSA_USUARIO']}@{c['KIRO_BOLSA_HOST']}", shlex.join(palabras)]
+    ultimo = ""
+    for n in range(intentos):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=espera, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            ultimo = f"la bolsa no respondió en {espera} s"
+            continue
+        if r.returncode == 255:   # falló ssh, no la bolsa
+            ultimo = (r.stderr.strip().splitlines() or ["ssh falló"])[-1][:200]
+            time.sleep(1 + 2 * n)
+            continue
+        try:
+            j = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise Falla(f"respuesta rara de la bolsa: {(r.stdout or r.stderr).strip()[:200]}") from None
+        if "error" in j:
+            raise Falla(f"bolsa: {j['error']}")
+        return j
+    raise SinConexion(f"no pude hablar con la bolsa: {ultimo}")
+
+
+# ---------------------------------------------------------------- copias locales de las sesiones
+
+def leer_db(db):
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    try:
+        kv = dict(c.execute("select key, value from auth_kv where key in (?, ?)", CLAVES_SESION).fetchall())
+        perfil = c.execute("select value from state where key = 'api.codewhisperer.profile'").fetchone()
+    finally:
+        c.close()
+    return kv, perfil[0] if perfil else None
+
+
+def huella_local(db):
+    try:
+        kv, _ = leer_db(db)
+        token = json.loads(kv["kirocli:odic:token"])
+        registro = json.loads(kv.get("kirocli:odic:device-registration") or "{}")
+    except (sqlite3.Error, KeyError, ValueError, OSError):
+        return ""
+    base = f"{registro.get('client_id', '')}|{token.get('refresh_token', '')}"
+    return hashlib.sha256(base.encode()).hexdigest()[:16]
+
+
+def por_defecto():
+    """Alias de la sesión por defecto de esta máquina (~/.local/share/kiro-cli), o "" si no hay. Se guarda una hora."""
+    f = CACHE / "por-defecto.json"
+    with contextlib.suppress(FileNotFoundError, ValueError):
+        d = json.loads(f.read_text())
+        if time.time() - d["at"] < 3600:
+            return d["alias"]
+    env = {k: v for k, v in os.environ.items() if k != "XDG_DATA_HOME"}
+    alias = ""
+    with contextlib.suppress(Exception):
+        r = subprocess.run([str(HOME / ".local" / "bin" / "kiro-cli"), "whoami"], env=env, capture_output=True, text=True,
+                           timeout=60, cwd="/tmp", stdin=subprocess.DEVNULL)
+        m = re.search(r"Logged in[\s\S]*?Email:\s*([^@\s]+)@", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", r.stdout + r.stderr))
+        alias = m.group(1).lower() if m else ""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"alias": alias, "at": time.time()}))
+    return alias
+
+
+def ruta_local(alias):
+    """(xdg, db) de la copia local de esa cuenta. xdg "" = la sesión por defecto."""
+    if alias == por_defecto():
+        return "", HOME / ".local" / "share" / "kiro-cli" / "data.sqlite3"
+    return str(CUENTAS / alias), CUENTAS / alias / "kiro-cli" / "data.sqlite3"
+
+
+def instalar_sesion(alias, huella_bolsa, forzar=False):
+    """Deja la copia local con la misma sesión que la bolsa. Si la base ya existe se cambian solo las filas de la sesión
+    (se conserva el historial de conversaciones, que usa --resume). Devuelve (xdg, si cambió algo)."""
+    if not ALIAS_RE.match(alias):
+        raise Falla(f"alias raro de la bolsa: {alias!r}")
+    xdg, db = ruta_local(alias)
+    if not forzar and huella_bolsa and huella_local(db) == huella_bolsa:
+        return xdg, False
+    if not xdg and not forzar and huella_local(db):
+        return xdg, False   # la sesión por defecto de la máquina es de esa cuenta y anda (whoami): no se toca
+    with candado():
+        if not forzar and huella_bolsa and huella_local(db) == huella_bolsa:
+            return xdg, False
+        r = llamar("sesion", alias)
+        datos = gzip.decompress(base64.b64decode(r["db"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            nueva = Path(tmp) / "data.sqlite3"
+            nueva.write_bytes(datos)
+            kv, perfil = leer_db(nueva)
+            if "kirocli:odic:token" not in kv:
+                raise Falla(f"la bolsa mandó una sesión vacía de {alias}")
+            if db.exists():
+                c = sqlite3.connect(db, timeout=30)
+                try:
+                    for k, v in kv.items():
+                        c.execute("insert or replace into auth_kv(key, value) values (?, ?)", (k, v))
+                    if perfil is not None:
+                        c.execute("insert or replace into state(key, value) values ('api.codewhisperer.profile', ?)", (perfil,))
+                    c.commit()
+                finally:
+                    c.close()
+            else:
+                db.parent.mkdir(parents=True, exist_ok=True)
+                os.chmod(db.parent.parent, 0o700)
+                tmpdb = db.with_name(f".data.sqlite3.{os.getpid()}")
+                tmpdb.write_bytes(datos)
+                os.chmod(tmpdb, 0o600)
+                os.replace(tmpdb, db)
+    log(f"sesión de {alias} al día ({'por defecto' if not xdg else xdg})")
+    return xdg, True
+
+
+def log(texto):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with open(CACHE / "registro.log", "a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {texto}\n")
+
+
+# ---------------------------------------------------------------- verbos
+
+def opciones(palabras, validas):
+    a, pos, i = {}, [], 0
+    while i < len(palabras):
+        w = palabras[i]
+        if w.startswith("--") and w[2:] in validas:
+            if validas[w[2:]]:
+                if i + 1 >= len(palabras):
+                    raise Falla(f"falta el valor de {w}")
+                a[w[2:]] = palabras[i + 1]
+                i += 2
+            else:
+                a[w[2:]] = True
+                i += 1
+        elif w.startswith("--"):
+            raise Falla(f"opción desconocida {w}")
+        else:
+            pos.append(w)
+            i += 1
+    return a, pos
+
+
+def sin_bolsa(excluir, motivo):
+    """La bolsa no responde: se elige entre las copias locales con el último saldo conocido."""
+    try:
+        resumen = json.loads((CACHE / "resumen.json").read_text())
+    except (FileNotFoundError, ValueError):
+        resumen = {}
+    locales = [d.name for d in CUENTAS.iterdir() if (d / "kiro-cli" / "data.sqlite3").exists()] if CUENTAS.exists() else []
+    if por_defecto():
+        locales.append(por_defecto())
+    candidatas = [a for a in dict.fromkeys(locales) if a not in excluir and (resumen.get(a) is None or resumen[a] > 150)]
+    if not candidatas:
+        raise Falla(f"{motivo}; y no hay copias locales con saldo")
+    alias = max(candidatas, key=lambda a: resumen.get(a) if resumen.get(a) is not None else -1)
+    log(f"sin bolsa ({motivo}): uso {alias}")
+    return {"id": None, "alias": alias, "xdg": ruta_local(alias)[0], "restante": resumen.get(alias), "sin_bolsa": motivo}
+
+
+def c_tomar(palabras):
+    a, _ = opciones(palabras, {"etiqueta": 1, "excluir": 1, "preferir": 1, "minutos": 1})
+    if apagada():
+        print(json.dumps({"error": "bolsa apagada en esta máquina"}))
+        return 3
+    pedido = ["tomar"] + [x for k, v in a.items() for x in (f"--{k}", str(v))]
+    excluir = set((a.get("excluir") or "").split(","))
+    try:
+        r = llamar(*pedido)
+    except SinConexion as e:
+        print(json.dumps(sin_bolsa(excluir, str(e)), ensure_ascii=False))
+        return 0
+    except Falla as e:
+        print(json.dumps({"error": str(e)}, ensure_ascii=False))
+        return 4 if "no hay ninguna cuenta disponible" in str(e) else 1
+    with contextlib.suppress(OSError):
+        CACHE.mkdir(parents=True, exist_ok=True)
+        (CACHE / "resumen.json").write_text(json.dumps(r.get("resumen") or {}))
+    try:
+        xdg, _ = instalar_sesion(r["alias"], r.get("huella", ""))
+    except Falla as e:   # sin la sesión no sirve: se devuelve el préstamo y se avisa
+        with contextlib.suppress(Falla):
+            llamar("soltar", r["id"], "--resultado", "error", intentos=2, espera=20)
+        print(json.dumps({"error": f"no pude traer la sesión de {r['alias']}: {e}"}, ensure_ascii=False))
+        return 5
+    log(f"tomar {r['id']} {r['alias']} restante={r.get('restante')} ({a.get('etiqueta', '')})")
+    print(json.dumps({"id": r["id"], "alias": r["alias"], "xdg": xdg, "restante": r.get("restante"), "pct": r.get("pct")},
+                     ensure_ascii=False))
+    return 0
+
+
+def c_soltar(palabras):
+    a, pos = opciones(palabras, {"resultado": 1, "creditos": 1, "alias": 1})
+    if len(pos) != 1:
+        raise Falla("uso: kiro-bolsa soltar <id> [--resultado ok|agotada|sesion|error] [--creditos N]")
+    if pos[0] in ("", "null", "None"):
+        return 0
+    pedido = ["soltar", pos[0]] + [x for k, v in a.items() for x in (f"--{k}", str(v))]
+    r = llamar(*pedido, intentos=3, espera=30)
+    log(f"soltar {pos[0]} {a.get('resultado', 'ok')} creditos={a.get('creditos', 0)}")
+    print(json.dumps(r, ensure_ascii=False))
+    return 0
+
+
+def c_estado(palabras):
+    a, _ = opciones(palabras, {"json": 0})
+    r = llamar("estado")
+    if a.get("json"):
+        print(json.dumps(r, ensure_ascii=False))
+        return 0
+    med = r.get("ultima_medicion")
+    print(f"Bolsa de Kiro · medida hace {int((time.time() - med) / 60)} min" if med else "Bolsa de Kiro · sin medir")
+    print(f"{'cuenta':20} {'usados':>9} {'libres':>9} {'%':>6}  préstamos  estado")
+    for alias, v in r["cuentas"].items():
+        usado = f"{v['usado_estimado']:.0f}" if v.get("usado_estimado") is not None else "?"
+        libre = f"{v['restante']:.0f}" if v.get("restante") is not None else "?"
+        pct = f"{v['pct']:.1f}" if v.get("pct") is not None else "?"
+        est = v.get("motivo") or ("ok" if not v.get("error") else "")
+        if v.get("error"):
+            est = (est + " · " if est else "") + v["error"][:60]
+        print(f"{alias:20} {usado:>9} {libre:>9} {pct:>6}  {v['prestamos']:>9}  {est}")
+    if r["prestamos"]:
+        print("\nPréstamos en curso:")
+        for p in r["prestamos"]:
+            print(f"  {p['id']}  {p['alias']:18} {p['maquina']:8} hace {int((time.time() - p['desde']) / 60):>3} min  {p.get('etiqueta', '')}")
+    return 0
+
+
+def c_sincronizar(palabras):
+    r = llamar("estado")
+    cambios = []
+    for alias, v in r["cuentas"].items():
+        if v.get("motivo") == "sesión caducada":
+            continue
+        _, db = ruta_local(alias)
+        if huella_local(db) != v.get("huella") and instalar_sesion(alias, v.get("huella", ""))[1]:
+            cambios.append(alias)
+    with contextlib.suppress(OSError):
+        (CACHE / "resumen.json").write_text(json.dumps({a: v.get("restante") for a, v in r["cuentas"].items()}))
+    print(json.dumps({"ok": True, "actualizadas": cambios, "cuentas": sorted(r["cuentas"])}, ensure_ascii=False))
+    return 0
+
+
+def c_medir(palabras):
+    print(json.dumps(llamar("medir", espera=600, intentos=1), ensure_ascii=False))
+    return 0
+
+
+VERBOS = {"tomar": c_tomar, "soltar": c_soltar, "estado": c_estado, "sincronizar": c_sincronizar, "medir": c_medir}
+
+
+def main(argv):
+    if not argv or argv[0] not in VERBOS:
+        print(__doc__.strip())
+        return 2
+    try:
+        return VERBOS[argv[0]](argv[1:])
+    except Falla as e:
+        print(json.dumps({"error": str(e)}, ensure_ascii=False))
+        return 1
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    sys.exit(main(sys.argv[1:]))
